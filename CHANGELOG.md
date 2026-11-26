@@ -13,6 +13,28 @@ section is invented for it.
 
 ## Unreleased
 
+## 2.0.2 - 2026-11-26
+
+- Fixed: enforced `--opa-policy` / `--opa-query` and declarative `.agents/delivery-policy.toml`
+  (`forbid_paths`, `extra_protected_branches`) across all six existing-commit delivery modes
+  (`resume-initial-publish`, `resume-publish`, `publish-existing-branch`, `publish-existing-history`,
+  `resume-existing-history-publish`, `sync-published-branch`), while rejecting OPA flags on
+  branch-retirement modes with `CLI_INVALID_ARGS`.
+- Fixed: registered `--gitea-profile` and `--description` in `delivery/parser.py` `VALUE_FLAGS` and
+  added full-contract CLI flag coverage across all 17 commands and companion parsers.
+- Fixed: replaced the invalid `<<ABS_PATH:` check in `delivery/snapshot_verify.py` with
+  deterministic path-redaction equivalence verification aligned with Snapshot Runner epochs,
+  including tamper/forged-marker rejection and real Snapshot Runner integration tests.
+- Fixed: populated `SummaryState.trailers_applied` during commit delivery and guarded post-failure
+  `remote_head_oid()` checks in `integration_publish.py` so transport errors cannot mask primary
+  push failures.
+- Changed: converged shared toolchain compatibility catalogs (`toolchain_compatibility.json`,
+  cross-tool `manifests/`, `tool-skill-sync`, `tool-temp-dir`, `workflow_health`) onto
+  `coding-agent-toolchain` (`agent-toolchain`) as single authority, keeping `git-finalize` as the
+  sole console entrypoint with lightweight standalone self-manifest checks; synced
+  `docs/agent-contract.md` and `skills/git-change-delivery/references/snapshot-runner.md`, and
+  recorded `v2.0.1` in `RELEASED_CANONICAL_LINEAGE`.
+
 ## 2.0.1 - 2026-11-22
 
 - Added: actionable `diagnostics.cli_hint` structured suggestions on CLI flag-matrix blocks

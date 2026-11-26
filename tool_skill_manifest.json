@@ -22,10 +22,10 @@
       "git-finalize"
     ]
   },
-  "public_cli_contract_sha256": "7319caee679318f58b58fe88394a0ef0f4ddf56681385c5b2a795acf93cb01b6",
+  "public_cli_contract_sha256": "3937c41021ba3f21ca026e982f355eb9d9ed402e2cff772dc8e6334331169c69",
   "schema_version": 2,
   "skill_contract_version": 2,
   "tool_commit": "@release",
   "tool_name": "git-finalizer",
-  "tool_version": "2.0.1"
+  "tool_version": "2.0.2"
 }
