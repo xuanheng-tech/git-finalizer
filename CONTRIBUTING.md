@@ -74,46 +74,38 @@ These are byte-bound and must be updated together, in one commit:
 | File | Bound to |
 | --- | --- |
 | `tool_cli_contract.json` | `public_cli_contract_sha256` in `tool_skill_manifest.json` |
-| `skills/git-change-delivery/` payload files | `canonical_skill_sha256` in the root manifest **and** both mirrors under `manifests/` |
-| `git-finalize` + `pyproject.toml` version literals | README current-release declarations, `CHANGELOG.md` section, `tool_version` in contract and manifest |
-| `tool_cli_contract.json` `contract_version` | `git_finalizer_contract_version` in `toolchain_compatibility.json` |
+| `skills/git-change-delivery/` payload files | `canonical_skill_sha256` in `tool_skill_manifest.json` (and cross-tool pins in `agent-toolchain`) |
+| `src/git_finalizer/__init__.py` + `pyproject.toml` version literals | README current-release declarations, `CHANGELOG.md` section, `tool_version` in contract and manifest |
 | `LICENSE` | required to exist; `preflight` refuses a release without it |
-| `RELEASED_CANONICAL_SKILL_SHA256` (`src/git_finalizer/toolchain/tool_skill_sync.py`) | each entry must be a payload a released ref actually carries |
+| `RELEASED_CANONICAL_SKILL_SHA256` (in `agent-toolchain`) | each entry must be a payload a released ref actually carries |
 
 A released `CHANGELOG.md` section and any pushed tag are history: they are never edited or
 rewritten. Correct the record in a new section instead.
 
 Re-pin the digests after changing anything bound, rather than editing them by hand. The root manifest
-carries Git Finalizer's own contract digest **and** the shared Skill payload; each mirror under
-`manifests/` carries **its own tool's** contract digest and the same Skill payload, so a mirror's
-contract pin must never be overwritten with Git Finalizer's. The update therefore rewrites two keys on
-the root manifest and one key per mirror, in place, preserving each file's formatting:
+carries Git Finalizer's own contract digest **and** the shared Skill payload (cross-tool manifest
+pins and `toolchain_compatibility.json` live in `agent-toolchain`):
 
 ```bash
 python3 -B - <<'PY'
 import pathlib, re, sys
 sys.path.insert(0, "src")
-from git_finalizer.toolchain import tool_skill_sync as sync
+from git_finalizer.toolchain import manifest_check as sync
 
 root = pathlib.Path.cwd()
 contract = sync.sha256_file(root / "tool_cli_contract.json")
 payload = sync.tree_sha256(root / "skills" / sync.SKILL_NAME, sync.SKILL_PAYLOAD)
-targets = {root / "tool_skill_manifest.json": {"public_cli_contract_sha256": contract}}
-for mirror in sorted((root / "manifests").glob("*/tool_skill_manifest.json")):
-    targets[mirror] = {}
-for path in targets:
-    targets[path]["canonical_skill_sha256"] = payload
-for path, pins in targets.items():
-    text = original = path.read_text(encoding="utf-8")
-    for key, digest in pins.items():
-        text, hits = re.subn(
-            rf'("{key}":\s*")[0-9a-f]{{64}}(")', rf"\g<1>{digest}\g<2>", text
-        )
-        if hits != 1:
-            raise SystemExit(f"{path}: expected exactly one {key} pin, found {hits}")
-    if text != original:
-        path.write_text(text, encoding="utf-8")
-    print(f"{path.relative_to(root)}: payload={payload[:12]}")
+path = root / "tool_skill_manifest.json"
+text = original = path.read_text(encoding="utf-8")
+for key, digest in (("public_cli_contract_sha256", contract), ("canonical_skill_sha256", payload)):
+    text, hits = re.subn(
+        rf'("{key}":\s*")[0-9a-f]{{64}}(")', rf"\g<1>{digest}\g<2>", text
+    )
+    if hits != 1:
+        raise SystemExit(f"{path}: expected exactly one {key} pin, found {hits}")
+if text != original:
+    path.write_text(text, encoding="utf-8")
+print(f"{path.relative_to(root)}: payload={payload[:12]}")
 PY
 ```
 

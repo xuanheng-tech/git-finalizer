@@ -87,8 +87,8 @@ adapter_files() {
         gitea-api) printf 'src/git_finalizer/delivery/repo_bootstrap.py ' ;;
         retirement-plan-files) printf '' ;;
         controller-policy-term) printf '' ;;
-        controller-executable-probe) printf 'src/git_finalizer/delivery/integration_publish.py src/git_finalizer/delivery/retirement_plan.py src/git_finalizer/toolchain/workflow_health.py ' ;;
-        controller-runtime-contract) printf 'src/git_finalizer/toolchain/workflow_health.py ' ;;
+        controller-executable-probe) printf 'src/git_finalizer/delivery/integration_publish.py src/git_finalizer/delivery/retirement_plan.py ' ;;
+        controller-runtime-contract) printf '' ;;
         *) printf 'unknown ledger: %s\n' "$1" >&2; return 1 ;;
     esac
 }
@@ -118,8 +118,7 @@ test_adapter_markers_are_single_sites() {
         'src/git_finalizer/delivery/retirement_plan.py:worktree-controller-retirement' \
         'src/git_finalizer/delivery/integration_publish.py:worktree-controller-integration-publication' \
         'src/git_finalizer/delivery/snapshot_verify.py:snapshot-runner-evidence' \
-        'src/git_finalizer/delivery/repo_bootstrap.py:gitea-repository-bootstrap' \
-        'src/git_finalizer/toolchain/workflow_health.py:workflow-deployment-health'; do
+        'src/git_finalizer/delivery/repo_bootstrap.py:gitea-repository-bootstrap'; do
         file=${entry%%:*}
         marker=${entry#*:}
         # Counted by match, not by line, so two markers on one line cannot hide.

@@ -3,7 +3,7 @@
     "owner": "git-finalizer",
     "path": "skills/git-change-delivery/SKILL.md"
   },
-  "canonical_skill_sha256": "9e4790e58bd9677e06d9b5e95ff2d071874e744baf243d245fbabbc88b5ba9eb",
+  "canonical_skill_sha256": "846e9fc974b14ccddf6ee8f91913237fd18dcb5804ebfd69ef350b01c9710e75",
   "compatibility_skill": {
     "name": "three-tool-git-workflow",
     "path": "skills/three-tool-git-workflow/SKILL.md",
@@ -12,18 +12,14 @@
   "compatible_toolchain_contract_version": 6,
   "executable": {
     "entrypoints": [
-      "git-finalize",
-      "tool-skill-sync",
-      "tool-temp-dir"
+      "git-finalize"
     ],
     "kind": "python_console_scripts"
   },
   "install_targets": {
     "skill_directory": "git-change-delivery",
     "stable_entries": [
-      "git-finalize",
-      "tool-skill-sync",
-      "tool-temp-dir"
+      "git-finalize"
     ]
   },
   "public_cli_contract_sha256": "7319caee679318f58b58fe88394a0ef0f4ddf56681385c5b2a795acf93cb01b6",

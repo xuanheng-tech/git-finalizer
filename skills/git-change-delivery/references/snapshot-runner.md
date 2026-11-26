@@ -4,9 +4,10 @@
 
 先通过 `command -v snapshot-runner` 与 `realpath -e` 只读解析公共入口，再以该实际绝对路径
 直接调用；下文 `/absolute/path/to/snapshot-runner` 为占位符，安装目录无需固定。
-五个子命令（四个证据收集命令与 `read`）使用执行器实际提供的原生权限通道；不要求不存在
+五个只读子命令（四个证据收集命令与 `read`）使用执行器实际提供的原生权限通道；不要求不存在
 或被禁止的权限参数；不得使用 PATH 简写、`bash -lc`、`sh -c` 或其他 wrapper。它们收集
-目标仓库的只读证据，不对目标仓库执行 Git 写入。
+目标仓库的只读证据，不对目标仓库执行 Git 写入。Snapshot Runner 2.7.0+ 另提供 `prune`
+（`local_mutation`）子命令，仅用于对 Runner 自身外部快照状态目录执行受控清理，同样不写入目标仓库。
 
 Runner 会在目标仓库之外创建本地状态和内容寻址产物。默认位置为 `~/.local/state/snapshot-runner/snapshots/<snapshot-id>/`；若设置了绝对 `XDG_STATE_HOME`，则使用其下的 `snapshot-runner/snapshots/`。状态目录必须已存在、由当前用户拥有且权限为 `0700`。
 
@@ -78,7 +79,7 @@ Runner 处于 prepare-only 模式，不自动调用模型。自动脱敏只能�
 
 ## 失败与产物处理
 
-- Runner 因明确不支持的文件类型（如 YAML）拒绝内容时，视为工具能力边界，不视为代码 finding。
+- Runner 因明确不支持的文件类型或受阻策略拒绝内容时（例如 SR 2.7.0+ 安全纪元 7 虽允许普通 UTF-8 YAML，但仍拒绝敏感命名 YAML 如 `*secret*.y*ml`、`*credential*.y*ml`、`*vault*.y*ml` 及其他不支持类型；旧版本 Runner 拒绝全部 YAML），视为工具能力或安全边界，不视为代码 finding。
 - 变更仅含此类文件时，可用执行 agent 的聚焦 diff 审阅、格式或语法解析、项目测试和 `git diff --check` 作为替代审查证据。
 - 混合变更仍须对支持的文件使用 Runner，并单独审查不支持部分。
 - 仅真实 finding、范围混杂或证据不足阻止发布；不得用原始 Git 绕过其他停止条件。

@@ -172,6 +172,17 @@ def load_delivery_policy(repo: Path) -> DeliveryPolicy:
     )
 
 
+def check_forbidden_path(policy: DeliveryPolicy, rel: str) -> None:
+    """Fail closed when `rel` matches any `forbid_paths` glob in `.agents/delivery-policy.toml`."""
+    for pattern in policy.forbid_paths:
+        if fnmatch.fnmatchcase(rel, pattern):
+            raise FinalizerError(
+                ErrorCode.POLICY_DENIED,
+                f"delivery-policy.toml 禁止提交路径: {rel}",
+                final_phase="local_validation",
+            )
+
+
 def enforce_declarative_policy(
     policy: DeliveryPolicy,
     *,
@@ -180,6 +191,7 @@ def enforce_declarative_policy(
     trailers: list[tuple[str, str]],
     active_scanners: list[str],
     mutating_commit: bool,
+    enforce_scanners: bool = True,
 ) -> None:
     """Enforce declarative TOML rules deterministically before index/repo writes."""
     if branch:
@@ -191,13 +203,7 @@ def enforce_declarative_policy(
                     final_phase="preflight",
                 )
     for rel in requested_paths:
-        for pattern in policy.forbid_paths:
-            if fnmatch.fnmatchcase(rel, pattern):
-                raise FinalizerError(
-                    ErrorCode.POLICY_DENIED,
-                    f"delivery-policy.toml 禁止提交路径: {rel}",
-                    final_phase="local_validation",
-                )
+        check_forbidden_path(policy, rel)
     if mutating_commit and policy.require_trailers:
         present = {key for key, _ in trailers}
         missing = [req for req in policy.require_trailers if req not in present]
@@ -207,7 +213,7 @@ def enforce_declarative_policy(
                 f"delivery-policy.toml 要求提供 trailers: {', '.join(missing)}",
                 final_phase="preflight",
             )
-    if policy.require_scanners:
+    if enforce_scanners and policy.require_scanners:
         missing_scanners = [s for s in policy.require_scanners if s not in active_scanners]
         if missing_scanners:
             raise FinalizerError(

@@ -416,7 +416,10 @@ def publish(arguments: argparse.Namespace, progress: PublicationProgress | None 
                     ) from exc
                 prog.push_returncode = push.returncode
                 if push.returncode != 0:
-                    prog.remote_oid = remote_head_oid(repo, remote, target_ref)
+                    try:
+                        prog.remote_oid = remote_head_oid(repo, remote, target_ref)
+                    except (PublishError, OSError, subprocess.SubprocessError):
+                        prog.remote_oid = None
                     raise PublishError("integration push failed")
                 result_push = "published"
 

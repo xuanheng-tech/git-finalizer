@@ -400,6 +400,64 @@ class RepositoryBootstrapTests(unittest.TestCase):
         self.assertNotIn(marker, result.stdout)
         self.assertNotIn(marker, result.stderr)
 
+    def test_public_entrypoint_accepts_gitea_profile_and_description(self) -> None:
+        helper = "!f() { printf 'username=alice\\npassword=fake-token\\n'; }; f"
+        git(self.repo, "config", "credential.helper", helper)
+        with FakeGitea() as server:
+            plan_res = subprocess.run(
+                [
+                    str(ROOT / "git-finalize"),
+                    "--repo-plan",
+                    "--repo",
+                    str(self.repo),
+                    "--gitea-url",
+                    server.url,
+                    "--gitea-profile",
+                    "local-gitea",
+                    "--owner",
+                    "alice",
+                    "--repo-name",
+                    "profile-demo",
+                    "--visibility",
+                    "private",
+                    "--summary",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(plan_res.returncode, 0, plan_res.stderr or plan_res.stdout)
+            self.assertEqual(json.loads(plan_res.stdout)["decision"], "CREATE_ALLOWED")
+
+            ensure_res = subprocess.run(
+                [
+                    str(ROOT / "git-finalize"),
+                    "--repo-ensure",
+                    "--repo",
+                    str(self.repo),
+                    "--gitea-url",
+                    server.url,
+                    "--gitea-profile",
+                    "local-gitea",
+                    "--owner",
+                    "alice",
+                    "--repo-name",
+                    "profile-demo",
+                    "--visibility",
+                    "private",
+                    "--description",
+                    "Created via public git-finalize",
+                    "--summary",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ensure_res.returncode, 0, ensure_res.stderr or ensure_res.stdout)
+            ensure_doc = json.loads(ensure_res.stdout)
+            self.assertEqual(ensure_doc["bootstrap"]["outcome"], "created_empty_verified")
+            self.assertEqual(server.state.posts[-1]["description"], "Created via public git-finalize")
+
 
 if __name__ == "__main__":
     unittest.main()

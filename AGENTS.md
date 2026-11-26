@@ -1,11 +1,12 @@
 # Agent notes
 
-`scripts/release.py preflight <tag>` binds the literals it can read: the entry-script `VERSION` and
-the three companion `VERSION` literals, the README `当前版本` declaration, `tool_version` in
-`tool_cli_contract.json` and `tool_skill_manifest.json`, `contract_version` against
-`toolchain_compatibility.json`, the manifest's `public_cli_contract_sha256` binding, all three
-Skill-payload pins (root manifest plus both mirrors), and `LICENSE` presence. It does **not** read
-`CHANGELOG.md`.
+`scripts/release.py preflight <tag>` binds the literals it can read: `pyproject.toml` and
+`src/git_finalizer/__init__.py` versions, the README `当前版本` declaration, `tool_version` in
+`tool_cli_contract.json` and `tool_skill_manifest.json`, the manifest's
+`public_cli_contract_sha256` and `canonical_skill_sha256` bindings, and `LICENSE` presence.
+Cross-tool compatibility (`toolchain_compatibility.json`, `manifests/`, `tool-skill-sync`,
+`tool-temp-dir`) is owned authoritatively by `agent-toolchain` (`coding-agent-toolchain`). It does
+**not** read `CHANGELOG.md`.
 
 The rest of the version batch is bound by other gates: the English current-release declaration and
 the matching `CHANGELOG.md` section by `just check` (`tests/run.sh`, `tests/test_changelog.py`), and

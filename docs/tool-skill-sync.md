@@ -2,16 +2,22 @@
 
 ## Owner and authority
 
-`git-finalizer` 是最窄的共同 owner：它拥有唯一 active canonical `git-change-delivery` Skill
-及其安装 helper，而 Context Loader 与 Snapshot Runner 仍只拥有各自实现。旧名称
-`three-tool-git-workflow` 只保留一个 deprecated compatibility shim，不是第二个 authority。
-这里的 release infrastructure 也不是 worktree lifecycle 编排工具。
+工具链权威实行单一职责拆分：
 
-每个工具仓库只保存自己的 `tool_cli_contract.json`。`tool_skill_manifest.json` 只有 Git Finalizer
-自身的一份位于仓库根；Context Loader 与 Snapshot Runner 的 manifest 由本仓库在
-`manifests/<tool>/tool_skill_manifest.json` 持有，并按字节 pin 对端已发布 contract 的
-`public_cli_contract_sha256` 与 `tool_version`，因此对端每次 contract 或版本变化都需要本仓库同步提交。
-三个 manifest 都绑定同一个 canonical Skill payload；installed Skill 是同步副本，不能人工编辑。
+- `agent-toolchain`（PyPI 包 `coding-agent-toolchain`）是 `toolchain_compatibility.json`、跨工具
+  `manifests/<tool>/tool_skill_manifest.json`、以及维护 CLI（`tool-skill-sync`、`tool-temp-dir`、
+  `workflow_health`）的唯一权威来源。
+- `git-finalizer` 仅拥有 `git-finalize` 交付引擎、自身 `tool_cli_contract.json` 与 `tool_skill_manifest.json`，
+  以及唯一 active canonical `git-change-delivery` Skill 源码（`skills/git-change-delivery/`）和
+  deprecated compatibility shim（`skills/three-tool-git-workflow/`）。本仓库保留的 `./tool-skill-sync` /
+  `./tool-temp-dir` 仅作兼容委托入口与独立 CI 的自清单校验回退。
+- Context Loader 与 Snapshot Runner 仍只拥有各自实现与各自的 `tool_cli_contract.json`。
+
+每个工具仓库只保存自己的 `tool_cli_contract.json`。`git-finalizer` 在仓库根保留自身的
+`tool_skill_manifest.json`；跨工具 compatibility 矩阵与各工具的 manifest pin 统一由 `agent-toolchain`
+在 `toolchain_compatibility.json` 与 `manifests/<tool>/tool_skill_manifest.json` 持有，并按字节 pin
+对端已发布 contract 的 `public_cli_contract_sha256`、`tool_version` 与同一 canonical Skill payload。
+installed Skill 是同步副本，不能人工编辑。
 
 canonical manifest 的 `tool_commit` 固定为 `@release`，因为被跟踪文件无法无循环地包含“含有
 自身的 commit OID”。构建 bundle 时，Skill Sync 将它物化为 exact full HEAD OID；只有显式

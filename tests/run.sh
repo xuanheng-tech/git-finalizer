@@ -2060,8 +2060,6 @@ test_release_contract() {
     done
     assert_file_contains "$project_root/src/git_finalizer/__init__.py" \
         "__version__ = \"${declared_version}\"" 'package __version__ drifted'
-    assert_file_contains "$project_root/src/git_finalizer/toolchain/tool_skill_sync.py" \
-        "VERSION = \"${declared_version}\"" 'tool-skill-sync VERSION drifted'
 }
 
 run_case() {

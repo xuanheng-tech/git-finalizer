@@ -44,8 +44,6 @@ from git_finalizer.toolchain import tool_skill_sync as sync  # noqa: E402  (path
 
 ENTRYPOINTS = (
     "git-finalize",
-    "tool-skill-sync",
-    "tool-temp-dir",
 )
 PACKAGE_METADATA_FILES = (
     "pyproject.toml",
@@ -60,7 +58,6 @@ METADATA_FILES = (
     "CONTRIBUTING.md",
     "tool_cli_contract.json",
     "tool_skill_manifest.json",
-    "toolchain_compatibility.json",
 )
 VERSION_PATTERN = r"[0-9]+\.[0-9]+\.[0-9]+"
 
@@ -93,10 +90,6 @@ def package_paths() -> set[str]:
                 paths.add(str(pyfile.relative_to(ROOT)))
     paths.update(f"skills/{sync.SKILL_NAME}/{p}" for p in sync.SKILL_PAYLOAD)
     paths.add(manifest["compatibility_skill"]["path"])
-    paths.update(
-        str(path.relative_to(ROOT))
-        for path in sorted((ROOT / "manifests").glob("*/tool_skill_manifest.json"))
-    )
     return paths
 
 
@@ -117,38 +110,28 @@ def preflight(version_tag: str) -> str:
         ROOT / "src" / "git_finalizer" / "__init__.py",
         r'^__version__ = "([0-9]+\.[0-9]+\.[0-9]+)"$',
     )
-    sync_version = read_version_literal(
-        ROOT / "src" / "git_finalizer" / "toolchain" / "tool_skill_sync.py",
-        r'^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"$',
-    )
     readme_version = read_version_literal(
         ROOT / "README.md", r"^当前版本：`([0-9]+\.[0-9]+\.[0-9]+)`$"
     )
-    if init_version != readme_version or init_version != sync_version:
+    if init_version != readme_version:
         raise ReleaseError("Finalizer version declarations disagree")
     if version_tag != f"v{init_version}":
         raise ReleaseError(f"tag {version_tag} does not match Finalizer version {init_version}")
     contract = sync.read_json(ROOT / "tool_cli_contract.json")
     manifest = sync.read_json(ROOT / "tool_skill_manifest.json")
-    compatibility = sync.read_json(ROOT / "toolchain_compatibility.json")
     if contract["tool_version"] != version:
         raise ReleaseError("CLI contract declares a different version")
     if manifest["tool_version"] != version:
         raise ReleaseError("root manifest declares a different version")
-    if contract["contract_version"] != compatibility["git_finalizer_contract_version"]:
-        raise ReleaseError("CLI contract version disagrees with toolchain compatibility")
     contract_digest = sync.sha256_file(ROOT / "tool_cli_contract.json")
     if manifest["public_cli_contract_sha256"] != contract_digest:
         raise ReleaseError("root manifest does not bind the shipped CLI contract bytes")
     payload_digest = sync.tree_sha256(ROOT / "skills" / sync.SKILL_NAME, sync.SKILL_PAYLOAD)
-    manifests = [ROOT / "tool_skill_manifest.json"]
-    manifests.extend(sorted((ROOT / "manifests").glob("*/tool_skill_manifest.json")))
-    for path in manifests:
-        bound = sync.read_json(path)["canonical_skill_sha256"]
-        if bound != payload_digest:
-            raise ReleaseError(
-                f"{path.relative_to(ROOT)} does not bind the shipped Skill payload {payload_digest}"
-            )
+    bound = manifest["canonical_skill_sha256"]
+    if bound != payload_digest:
+        raise ReleaseError(
+            f"tool_skill_manifest.json does not bind the shipped Skill payload {payload_digest}"
+        )
     if not (ROOT / "LICENSE").is_file():
         raise ReleaseError("LICENSE is missing from the released package surface")
     return version

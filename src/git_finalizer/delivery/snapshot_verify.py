@@ -34,6 +34,72 @@ MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 MAX_GENERATED_FILES = 500
 MAX_GENERATED_BYTES = 8 * 1024 * 1024
 MAX_SCAN_BYTES = 25 * 1024 * 1024
+_ABSOLUTE_PATH_RE = re.compile(
+    r"(?<![\w+.:/~<-])/(?!/)(?:(?:[^\s\x00\"'<>|\\]|\\(?![\"']))+/)*(?:[^\s\x00\"'<>|,;:)\\]|\\(?![\"']))*"
+)
+_LEGACY_ABSOLUTE_PATH_RE = re.compile(
+    r"(?<![\w+.:/~-])/(?!/)(?:(?:[^\s\x00\"'<>|\\]|\\(?![\"']))+/)*(?:[^\s\x00\"'<>|,;:)\\]|\\(?![\"']))*"
+)
+_SENSITIVE_BASENAMES = frozenset(
+    {".env", ".netrc", "id_rsa", "id_ed25519", "credentials", "secrets"}
+)
+_SENSITIVE_SUFFIXES = frozenset({".pem", ".key", ".p12", ".pfx"})
+_SECRET_YAML_NAME_RE = re.compile(
+    r"^(?:\.?|.*\.)(?:secrets?|credentials?|vault)(?:\.[^.]+)*\.ya?ml$"
+)
+
+
+def _pre314_posix_suffix(name: str) -> str:
+    idx = name.rfind(".")
+    if idx <= 0 or idx == len(name) - 1:
+        return ""
+    return name[idx:]
+
+
+def _safe_path_basename(raw_path: str, *, legacy_yaml: bool = False) -> str:
+    name = PurePosixPath(raw_path.rstrip("/")).name
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:64]
+    if not safe:
+        return "path"
+    lowered = safe.lower()
+    if (
+        lowered in _SENSITIVE_BASENAMES
+        or lowered.startswith(".env.")
+        or _pre314_posix_suffix(lowered) in _SENSITIVE_SUFFIXES
+        or (not legacy_yaml and _SECRET_YAML_NAME_RE.fullmatch(lowered) is not None)
+    ):
+        return "path"
+    return safe
+
+
+def _redact_snapshot_paths(
+    text: str,
+    repo_resolved: Path,
+    *,
+    legacy_boundary: bool = False,
+    legacy_yaml: bool = False,
+) -> str:
+    """Apply Snapshot Runner's exact deterministic path-redaction transform for content equality."""
+    normalized = text[1:] if text.startswith("\ufeff") else text
+    repo_str = str(repo_resolved)
+    replacements = ((f"{repo_str}/", ""), (repo_str, "."))
+    boundary_prefix = r"(?<![\w+.:/~-])" if legacy_boundary else r"(?<![\w+.:/~<-])"
+    redacted = normalized
+    for original, replacement in replacements:
+        trailing = "" if original.endswith("/") else r"(?![\w.-])"
+        pattern = re.compile(rf"{boundary_prefix}{re.escape(original)}{trailing}")
+        redacted = pattern.sub(lambda _match, repl=replacement: repl, redacted)
+
+    path_re = _LEGACY_ABSOLUTE_PATH_RE if legacy_boundary else _ABSOLUTE_PATH_RE
+
+    def _replace_generic(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        if raw in {"/", "//"}:
+            return raw
+        digest = hashlib.sha256(raw.encode("utf-8", errors="surrogateescape")).hexdigest()[:12]
+        return f"<ABS_PATH:{_safe_path_basename(raw, legacy_yaml=legacy_yaml)}:{digest}>"
+
+    return path_re.sub(_replace_generic, redacted)
 
 
 def fail(message: str) -> NoReturn:
@@ -395,7 +461,26 @@ def verify_snapshot_evidence(
                 actual_text = content_records[ctx_path]["bytes"].decode("utf-8", errors="strict")
             except UnicodeDecodeError:
                 fail(f"snapshot content file is not valid UTF-8: {ctx_path}")
-            if ctx_content != actual_text and "<<ABS_PATH:" not in ctx_content:
+            normalized_actual = actual_text[1:] if actual_text.startswith("\ufeff") else actual_text
+            accepted_contents = {
+                actual_text,
+                normalized_actual,
+                _redact_snapshot_paths(actual_text, repo_resolved),
+            }
+            if runner_version is None or runner_version < (2, 7, 0):
+                accepted_contents.add(
+                    _redact_snapshot_paths(actual_text, repo_resolved, legacy_yaml=True)
+                )
+            if runner_version is None or runner_version < (2, 6, 0):
+                accepted_contents.add(
+                    _redact_snapshot_paths(
+                        actual_text,
+                        repo_resolved,
+                        legacy_boundary=True,
+                        legacy_yaml=True,
+                    )
+                )
+            if ctx_content not in accepted_contents:
                 fail(f"snapshot content context does not match candidate file content: {ctx_path}")
         context_paths.append(ctx_path)
 

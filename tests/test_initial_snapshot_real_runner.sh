@@ -160,6 +160,33 @@ test_real_snapshot_rejects_drift_without_mutation() {
     assert_equal '' "$(remote_refs "$test_remote")" 'drift rejection changed the remote'
 }
 
+test_real_snapshot_accepts_legitimate_absolute_path_redaction() {
+    local case_dir=$tmp_root/abs-path
+    local output=$case_dir/finalizer.json
+    local ctx_json=$case_dir/ctx.json
+    make_case "$case_dir"
+    cat >"$test_repo/src/app.py" <<'EOF'
+#!/usr/bin/env python3
+TOOL = "/opt/custom/bin/tool"
+print(TOOL)
+EOF
+    chmod 0755 "$test_repo/src/app.py"
+    collect_snapshot "$case_dir/runner.json"
+    expect_success "$ctx_json" env XDG_STATE_HOME="$test_state" snapshot-runner read \
+        "$snapshot_id" --repo "$test_repo" --field file_context
+    assert_file_contains "$ctx_json" '<ABS_PATH:' \
+        'real Snapshot Runner did not redact absolute paths in fixture'
+
+    expect_success "$output" env XDG_STATE_HOME="$test_state" "$finalizer" --summary \
+        --initial-publish --remote origin --repo "$test_repo" \
+        --message 'real runner abs path' --snapshot "$snapshot_id" -- README.md src/app.py
+
+    assert_equal success "$(json_field "$output" status)" \
+        'initial publication with legitimate Snapshot Runner path redaction failed'
+    assert_equal passed "$(json_field "$output" mode_result.snapshot_verification)" \
+        'snapshot verification did not pass for legitimate path redaction'
+}
+
 run_case() {
     current_case=$1
     shift
@@ -172,5 +199,7 @@ run_case 'real Snapshot Runner evidence binds an initial publication' \
     test_real_snapshot_binds_initial_publication
 run_case 'real Snapshot Runner evidence rejects workspace drift without mutation' \
     test_real_snapshot_rejects_drift_without_mutation
+run_case 'real Snapshot Runner evidence verifies exact absolute-path redaction' \
+    test_real_snapshot_accepts_legitimate_absolute_path_redaction
 
 printf 'all %s real Snapshot Runner tests passed\n' "$passed"

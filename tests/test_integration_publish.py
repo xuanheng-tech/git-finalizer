@@ -319,6 +319,37 @@ class IntegrationPublishTests(unittest.TestCase):
         self.assertEqual(progress["run_id"], self.fixture.run_id)
         self.assertEqual(self.fixture.remote_reflog_count(), before)
 
+    def test_failed_push_with_unreachable_remote_preserves_push_failure_reason(self) -> None:
+        module = _integration_publish
+        real_remote_head_oid = module.remote_head_oid
+        hook = self.fixture.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        call_count = 0
+
+        def fail_second_ls_remote(repo: Path, remote: str, target_ref: str) -> str | None:
+            nonlocal call_count
+            call_count += 1
+            if call_count >= 2:
+                raise module.PublishError(f"failed querying remote ref {target_ref}")
+            return real_remote_head_oid(repo, remote, target_ref)
+
+        output = io.StringIO()
+        with (
+            patch.dict(os.environ, self.fixture.environment),
+            patch.object(module, "remote_head_oid", side_effect=fail_second_ls_remote),
+            redirect_stdout(output),
+            self.assertRaises(SystemExit) as failed,
+        ):
+            module.main(self.fixture.command()[1:])
+        self.assertEqual(failed.exception.code, 1)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("integration push failed", result["reason"])
+        self.assertTrue(result["progress"]["mutation_attempted"])
+        self.assertNotEqual(result["progress"]["push_returncode"], 0)
+        self.assertIsNone(result["progress"]["remote_oid"])
+
 
 if __name__ == "__main__":
     unittest.main()

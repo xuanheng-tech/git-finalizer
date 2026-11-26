@@ -78,8 +78,8 @@ jobs:
             uv venv --no-config --python 3.12 "$venv"
             uv pip install --no-config --no-deps --python "$venv/bin/python" "$pkg"
             test "$("$venv/bin/git-finalize" --version)" = "git-finalize $EXPECTED_VERSION"
-            test "$("$venv/bin/tool-skill-sync" --version)" = "tool-skill-sync $EXPECTED_VERSION"
-            test "$("$venv/bin/tool-temp-dir" --version)" = "tool-temp-dir $EXPECTED_VERSION"
+            test ! -e "$venv/bin/tool-skill-sync"
+            test ! -e "$venv/bin/tool-temp-dir"
             rm -rf "$venv"
           done
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

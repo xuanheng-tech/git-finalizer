@@ -150,79 +150,119 @@ class ToolContractTests(unittest.TestCase):
             commands["retire_remote_branch"]["result_statuses"],
         )
 
-    def test_every_skill_manifest_binds_the_canonical_skill_payload(self) -> None:
-        compatibility = json.loads(
-            (ROOT / "toolchain_compatibility.json").read_text(encoding="utf-8")
-        )
-        expected_canonical = {
-            "owner": compatibility["workflow_skill"]["canonical_owner"],
-            "path": f"skills/{sync.SKILL_NAME}/SKILL.md",
-        }
-        mirrors = {
-            details["skill_manifest"]
-            for details in compatibility["tools"].values()
-            if "skill_manifest" in details
-        }
-        manifest_paths = [ROOT / "tool_skill_manifest.json"] + [
-            ROOT / relative for relative in sorted(mirrors)
-        ]
-        self.assertEqual(len(manifest_paths), 3)
-        canonical_payload = sync.tree_sha256(
-            ROOT / "skills" / sync.SKILL_NAME,
-            sync.SKILL_PAYLOAD,
-        )
-        compatibility_skill = sync.sha256_file(
-            ROOT
-            / "skills"
-            / sync.COMPATIBILITY_SKILL_NAME
-            / "SKILL.md"
-        )
-        for manifest_path in manifest_paths:
-            with self.subTest(manifest=str(manifest_path.relative_to(ROOT))):
-                manifest = sync.read_json(manifest_path)
-                self.assertEqual(manifest["schema_version"], 2)
-                self.assertEqual(manifest["canonical_skill"], expected_canonical)
-                self.assertEqual(
-                    manifest["canonical_skill_sha256"], canonical_payload
-                )
-                self.assertEqual(
-                    manifest["compatibility_skill"]["name"],
-                    sync.COMPATIBILITY_SKILL_NAME,
-                )
-                self.assertEqual(
-                    manifest["compatibility_skill"]["sha256"], compatibility_skill
-                )
-                self.assertEqual(
-                    manifest["compatible_toolchain_contract_version"],
-                    compatibility["toolchain_contract_version"],
-                )
-                self.assertEqual(
-                    manifest["skill_contract_version"],
-                    compatibility["workflow_skill"]["contract_version"],
-                )
+    def test_every_contract_and_companion_flag_is_recognized_by_parser(self) -> None:
+        contract = json.loads((ROOT / "tool_cli_contract.json").read_text(encoding="utf-8"))
+        known_flags = set(cli_parser.VALUE_FLAGS) | set(cli_parser.BOOLEAN_FLAGS)
 
-    def test_toolchain_compatibility_binds_external_worktree_controller(self) -> None:
-        compatibility = json.loads(
-            (ROOT / "toolchain_compatibility.json").read_text(encoding="utf-8")
+        contract_flags: set[str] = set()
+        for command in contract["commands"]:
+            for raw_flag in command["flags"]:
+                token = raw_flag.split()[0]
+                if token == "--":
+                    continue
+                contract_flags.add(token)
+        for meta_flag in contract["flags"]["metadata"]:
+            contract_flags.add(meta_flag)
+
+        for companion_parser in (
+            repo_bootstrap.build_parser(),
+            integration_publish.build_parser(),
+        ):
+            for action in companion_parser._actions:
+                for opt in action.option_strings:
+                    if opt in {"-h", "--help"}:
+                        continue
+                    contract_flags.add(opt)
+
+        missing = sorted(contract_flags - known_flags)
+        self.assertEqual(missing, [], f"public CLI flags missing from parser: {missing}")
+
+        plan_cli = cli_parser.parse_cli(
+            [
+                "--repo-plan",
+                "--repo",
+                str(ROOT),
+                "--gitea-url",
+                "http://127.0.0.1:3000",
+                "--gitea-profile",
+                "local-dev",
+                "--owner",
+                "alice",
+                "--repo-name",
+                "demo",
+                "--visibility",
+                "private",
+                "--summary",
+            ]
         )
-        self.assertEqual(compatibility["toolchain_contract_version"], 6)
-        self.assertEqual(compatibility["context_loader_contract_version"], 4)
-        self.assertEqual(compatibility["snapshot_runner_contract_version"], 5)
-        self.assertEqual(compatibility["git_finalizer_contract_version"], 10)
-        self.assertEqual(compatibility["worktree_controller_adapter_version"], 3)
+        self.assertIsNone(plan_cli.parse_error)
+        self.assertEqual(plan_cli.dispatch, "bootstrap")
+        ensure_cli = cli_parser.parse_cli(
+            [
+                "--repo-ensure",
+                "--repo",
+                str(ROOT),
+                "--gitea-url",
+                "http://127.0.0.1:3000",
+                "--gitea-profile",
+                "local-dev",
+                "--owner",
+                "alice",
+                "--repo-name",
+                "demo",
+                "--visibility",
+                "private",
+                "--description",
+                "Demo repository",
+                "--summary",
+            ]
+        )
+        self.assertIsNone(ensure_cli.parse_error)
+        self.assertEqual(ensure_cli.dispatch, "bootstrap")
+
+    def test_git_finalizer_owns_only_git_finalize_console_script(self) -> None:
+        pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        scripts = pyproject["project"]["scripts"]
+        self.assertEqual(scripts, {"git-finalize": "git_finalizer.delivery.cli:main"})
+        manifest = sync.read_json(ROOT / "tool_skill_manifest.json")
+        self.assertEqual(manifest["executable"]["entrypoints"], ["git-finalize"])
+        self.assertEqual(manifest["install_targets"]["stable_entries"], ["git-finalize"])
+        self.assertFalse((ROOT / "toolchain_compatibility.json").exists())
+        self.assertFalse((ROOT / "manifests").exists())
+
+    def test_skill_payload_digest_matches_manifest_and_lineage_history(self) -> None:
+        skill_dir = ROOT / "skills" / sync.SKILL_NAME
+        payload_digest = sync.tree_sha256(skill_dir, sync.SKILL_PAYLOAD)
+        manifest = sync.read_json(ROOT / "tool_skill_manifest.json")
+        self.assertEqual(manifest["canonical_skill_sha256"], payload_digest)
         self.assertEqual(
-            compatibility["worktree_controller_status"],
-            "available_external",
+            manifest["canonical_skill"],
+            {"owner": "git-finalizer", "path": f"skills/{sync.SKILL_NAME}/SKILL.md"},
         )
-        self.assertEqual(
-            compatibility["workflow_skill"],
-            {
-                "canonical_owner": "git-finalizer",
-                "compatibility_shims": ["three-tool-git-workflow"],
-                "contract_version": 2,
-                "name": "git-change-delivery",
-            },
-        )
+        self.assertEqual(manifest["compatible_toolchain_contract_version"], 6)
+        self.assertEqual(manifest["skill_contract_version"], 2)
+
+        for ref, digest in RELEASED_CANONICAL_LINEAGE:
+            with self.subTest(ref=ref):
+                tree = self._tagged_skill_tree(ref)
+                if tree is None:
+                    self.skipTest(f"{ref} is absent in this checkout")
+                self.assertEqual(tree, digest)
+
+    def _tagged_skill_tree(self, ref: str) -> str | None:
+        lines = []
+        for relative in sync.SKILL_PAYLOAD:
+            result = subprocess.run(
+                ["git", "show", f"{ref}:skills/git-change-delivery/{relative}"],
+                cwd=ROOT,
+                capture_output=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                return None
+            digest = hashlib.sha256(result.stdout).hexdigest()
+            lines.append(f"{digest}  {relative}\n")
+        return hashlib.sha256("".join(lines).encode()).hexdigest()
 
     def test_reviewed_source_commands_declare_controller_linkage(self) -> None:
         contract = json.loads(
@@ -264,78 +304,6 @@ class ToolContractTests(unittest.TestCase):
         self.assertIn("return 1", cli_text)
         self.assertIn("return exc.exit_code", cli_text)
         self.assertIn("bash-owned commands", exit_codes["scope"])
-
-    def test_skill_payload_digests_agree_across_authorities(self) -> None:
-        skill_dir = ROOT / "skills" / "git-change-delivery"
-        payload_digest = sync.tree_sha256(skill_dir, sync.SKILL_PAYLOAD)
-        manifest_paths = [ROOT / "tool_skill_manifest.json"]
-        manifest_paths.extend(
-            sorted((ROOT / "manifests").glob("*/tool_skill_manifest.json"))
-        )
-        for manifest_path in manifest_paths:
-            manifest = sync.read_json(manifest_path)
-            with self.subTest(manifest=str(manifest_path.relative_to(ROOT))):
-                self.assertEqual(manifest["canonical_skill_sha256"], payload_digest)
-
-    def _tagged_skill_tree(self, ref: str) -> str | None:
-        lines = []
-        for relative in sync.SKILL_PAYLOAD:
-            result = subprocess.run(
-                ["git", "show", f"{ref}:skills/git-change-delivery/{relative}"],
-                cwd=ROOT,
-                capture_output=True,
-                check=False,
-            )
-            if result.returncode != 0:
-                return None
-            digest = hashlib.sha256(result.stdout).hexdigest()
-            lines.append(f"{digest}  {relative}\n")
-        return hashlib.sha256("".join(lines).encode()).hexdigest()
-
-    def test_released_lineage_registry_is_exact(self) -> None:
-        expected = {digest for _, digest in RELEASED_CANONICAL_LINEAGE}
-        self.assertEqual(set(sync.RELEASED_CANONICAL_SKILL_SHA256), expected)
-        # The hand-enriched production tree captured during migration stays
-        # untrusted on purpose: it was never a released canonical payload.
-        self.assertNotIn(
-            "c930b3564e5fbdd8ea9a1857eef9e5d1d7c04a2b02cd8ee2f0e95f2e12a3bc90",
-            sync.RELEASED_CANONICAL_SKILL_SHA256,
-        )
-        # A payload is released lineage because a released ref carries it, not because a
-        # maintainer says so: registration requires attestation by one of the listed refs, and a
-        # payload no released ref carries must stay unregistered so activation treats it as drift.
-        incoming = sync.tree_sha256(
-            ROOT / "skills" / "git-change-delivery", sync.SKILL_PAYLOAD
-        )
-        attestations = [
-            self._tagged_skill_tree(ref)
-            for ref, digest in RELEASED_CANONICAL_LINEAGE
-            if digest == incoming
-        ]
-        attested = [tree for tree in attestations if tree is not None]
-        if incoming in sync.RELEASED_CANONICAL_SKILL_SHA256:
-            self.assertIn(
-                incoming,
-                attested,
-                "the source payload is registered, but no listed ref carries it",
-            )
-        elif attestations and not attested:
-            self.skipTest("the refs that would attest the source payload are absent here")
-        else:
-            self.assertNotIn(
-                incoming,
-                sync.RELEASED_CANONICAL_SKILL_SHA256,
-                "an unreleased payload must not be registered as released lineage",
-            )
-
-    def test_registry_entries_trace_to_released_history(self) -> None:
-        for ref, digest in RELEASED_CANONICAL_LINEAGE:
-            with self.subTest(ref=ref):
-                tree = self._tagged_skill_tree(ref)
-                if tree is None:
-                    self.skipTest(f"{ref} is absent in this checkout")
-                self.assertEqual(tree, digest)
-                self.assertIn(digest, sync.RELEASED_CANONICAL_SKILL_SHA256)
 
     def test_exit_code_contract_matches_companion_classification(self) -> None:
         contract = json.loads(

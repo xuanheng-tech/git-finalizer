@@ -170,6 +170,7 @@ class ValidationOutcome:
     reviewed_sensitive_sources: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     external_scanners: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     policy_verdict: dict[str, Any] | None = None
+    changed_paths: list[str] = dataclasses.field(default_factory=list)
 
 
 def _read_root_commit(repo: Path, ref_or_oid: str = "HEAD") -> str:
@@ -1032,6 +1033,7 @@ def validate_commit_range(
     """Validate an unpublished commit range commit-by-commit with exact parent baseline diff scanning."""
     outcome = ValidationOutcome()
     reviewed_fixture_paths_seen: set[str] = set()
+    all_touched_paths: set[str] = set()
     head_large_binary_applied = False
     for commit_oid in commits:
         parents_res = run_git(repo, "rev-list", "--parents", "-n", "1", commit_oid)
@@ -1056,6 +1058,7 @@ def validate_commit_range(
                 _old = records[idx]
                 new_p = records[idx + 1]
                 idx += 2
+                all_touched_paths.add(new_p)
                 if not status_code.startswith("D"):
                     changed_paths.append(new_p)
             else:
@@ -1063,6 +1066,7 @@ def validate_commit_range(
                     raise FinalizerError(ErrorCode.REPO_INVALID, f"无法读取待发布 commit 文件范围: {commit_oid}", final_phase="local_validation")
                 p = records[idx]
                 idx += 1
+                all_touched_paths.add(p)
                 if status_code != "D":
                     changed_paths.append(p)
 
@@ -1104,6 +1108,7 @@ def validate_commit_range(
         for rel in changed_paths:
             if not rel or rel.startswith("/") or ".." in PurePosixPath(rel).parts or rel == ".git" or rel.startswith(".git/"):
                 raise FinalizerError(ErrorCode.SCOPE_INVALID, f"待发布 commit 包含异常文件路径: {rel}", final_phase="local_validation")
+            policy_mod.check_forbidden_path(policy, rel)
             ig = run_git(repo, "check-ignore", "--quiet", "--no-index", "--", rel)
             if ig.returncode == 0 and cli.action in {"resume-publish"}:
                 raise FinalizerError(
@@ -1205,4 +1210,5 @@ def validate_commit_range(
             final_phase="local_validation",
         )
 
+    outcome.changed_paths = sorted(all_touched_paths)
     return outcome

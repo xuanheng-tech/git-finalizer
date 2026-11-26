@@ -51,6 +51,43 @@ def _run_remote_push(repo: Path, *args: str) -> subprocess.CompletedProcess[byte
         raise
 
 
+def _evaluate_delivery_opa(
+    cli: ParsedCLI,
+    *,
+    branch: str | None,
+    target_branch: str | None = None,
+    remote: str | None = None,
+    source_remote: str | None = None,
+    head_oid: str | None = None,
+    commits: list[str] | None = None,
+    requested_paths: list[str] | None = None,
+    changed_paths: list[str] | None = None,
+) -> dict[str, Any] | None:
+    if not cli.opa_policy:
+        return None
+    return policy_mod.evaluate_opa_policy(
+        Path(cli.opa_policy),
+        query=cli.opa_query,
+        input_document={
+            "mode": cli.mode,
+            "action": cli.action,
+            "branch": branch,
+            "target_branch": target_branch,
+            "remote": remote,
+            "source_remote": source_remote,
+            "head_oid": head_oid,
+            "commits": list(commits or []),
+            "requested_paths": list(requested_paths or []),
+            "changed_paths": list(changed_paths or []),
+            "dry_run": cli.dry_run,
+            "trailer_agent": cli.trailer_agent,
+            "trace_ref": cli.trace_ref,
+            "snapshot_id": cli.snapshot,
+            "scanners": list(cli.scanners),
+        },
+    )
+
+
 def create_summary(cli: ParsedCLI, *, entrypoint: Path | None = None) -> SummaryState:
     return SummaryState(
         mode=cli.mode,
@@ -643,6 +680,8 @@ def _run_dry_run_commit_flow(
         )
     summary.warnings.extend(outcome.warnings)
     summary.reviewed_sensitive_sources.extend(outcome.reviewed_sensitive_sources)
+    summary.external_scanners = list(outcome.external_scanners)
+    summary.policy_verdict = outcome.policy_verdict
     if (
         not outcome.warnings
         and "no static risk found; tests and review remain caller responsibilities" not in summary.warnings
@@ -970,6 +1009,8 @@ def _run_commit_delivery(
 
     summary.commit_created = True
     summary.commit_sha = commit_hash
+    if trailers:
+        summary.trailers_applied = [f"{key}: {value}" for key, value in trailers]
     summary.completed_through = "commit"
 
     def _fail_created_commit(code: str, msg: str, phase: str = "post_commit_verify") -> FinalizerError:
@@ -1348,6 +1389,15 @@ def _run_publish_existing_branch_or_history(cli: ParsedCLI, summary: SummaryStat
         raise FinalizerError(ErrorCode.REPO_INVALID, "当前 HEAD 与 expected HEAD 不一致")
     if not is_history and repo_state.is_protected_branch(info.branch, policy):
         raise FinalizerError(ErrorCode.BRANCH_PROTECTED, f"publish-existing-branch 拒绝受保护分支: {info.branch}")
+    policy_mod.enforce_declarative_policy(
+        policy,
+        branch=info.branch,
+        requested_paths=[],
+        trailers=[],
+        active_scanners=list(cli.scanners),
+        mutating_commit=False,
+        enforce_scanners=False,
+    )
     if cli.remote_branch != info.branch:
         raise FinalizerError(ErrorCode.CLI_INVALID_ARGS, "本地 branch 名必须与 --remote-branch 完全一致")
     remote = validate_remote_name(cli.remote or "")
@@ -1428,6 +1478,7 @@ def _run_publish_existing_branch_or_history(cli: ParsedCLI, summary: SummaryStat
     )
     if is_history and not commits:
         raise FinalizerError(ErrorCode.REPO_INVALID, "existing-history publication 要求至少一个本地 commit", final_phase="remote_preflight")
+    changed_paths: list[str] = []
     if commits:
         rng_out = validation.validate_commit_range(
             repo,
@@ -1441,9 +1492,19 @@ def _run_publish_existing_branch_or_history(cli: ParsedCLI, summary: SummaryStat
         )
         summary.fixture_exceptions.extend(rng_out.fixture_exceptions)
         summary.warnings.extend(rng_out.warnings)
+        changed_paths = list(rng_out.changed_paths)
     elif specs:
         raise FinalizerError(ErrorCode.FIXTURE_EXCEPTION_BLOCKED, "fixture exception 未匹配待发布历史中的 exact path/blob/detector", final_phase="remote_preflight")
 
+    summary.policy_verdict = _evaluate_delivery_opa(
+        cli,
+        branch=info.branch,
+        target_branch=info.branch,
+        remote=remote,
+        head_oid=expected_oid,
+        commits=commits,
+        changed_paths=changed_paths,
+    )
     _assert_local_state_unchanged(repo, baseline, phase="remote_preflight")
     summary.completed_through = "preflight"
     summary.remote_conclusion = (
@@ -1567,6 +1628,15 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
     if is_initial:
         remote = validate_remote_name(cli.remote or "")
         remote_url = repo_state.validate_remote_endpoints(repo, remote)
+        policy_mod.enforce_declarative_policy(
+            policy,
+            branch=info.branch,
+            requested_paths=[],
+            trailers=[],
+            active_scanners=list(cli.scanners),
+            mutating_commit=False,
+            enforce_scanners=False,
+        )
         summary.resume_publish_kind = "initial_root"
         summary.upstream = f"{remote}/{info.branch}"
         summary.push_target = f"{remote}:{branch_ref}"
@@ -1633,6 +1703,15 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
         )
         summary.fixture_exceptions.extend(rng_out.fixture_exceptions)
         summary.warnings.extend(rng_out.warnings)
+        summary.policy_verdict = _evaluate_delivery_opa(
+            cli,
+            branch=info.branch,
+            target_branch=info.branch,
+            remote=remote,
+            head_oid=expected_oid,
+            commits=[expected_oid],
+            changed_paths=rng_out.changed_paths,
+        )
         summary.completed_through = "preflight"
 
         up_state, up_oid, up_err = _classify_branch_upstream(repo, info.branch, remote, branch_ref)
@@ -1738,6 +1817,15 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
         summary.recovery_start = "local_ahead_commits"
         remote, target_branch = repo_state.resolve_upstream_for_resume(repo, info.branch)
         remote_url = repo_state.validate_remote_endpoints(repo, remote)
+        policy_mod.enforce_declarative_policy(
+            policy,
+            branch=target_branch,
+            requested_paths=[],
+            trailers=[],
+            active_scanners=list(cli.scanners),
+            mutating_commit=False,
+            enforce_scanners=False,
+        )
         target_ref = f"refs/heads/{target_branch}"
         summary.upstream = f"{remote}/{target_branch}"
         summary.push_target = f"{remote}:{target_ref}"
@@ -1799,6 +1887,15 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
         )
         summary.fixture_exceptions.extend(rng_out.fixture_exceptions)
         summary.warnings.extend(rng_out.warnings)
+        summary.policy_verdict = _evaluate_delivery_opa(
+            cli,
+            branch=info.branch,
+            target_branch=target_branch,
+            remote=remote,
+            head_oid=expected_oid,
+            commits=commits,
+            changed_paths=rng_out.changed_paths,
+        )
         summary.completed_through = "preflight"
         summary.remote_conclusion = "fast_forward_publish_ready"
 
@@ -1915,7 +2012,7 @@ def _run_sync_published_branch(cli: ParsedCLI, summary: SummaryState) -> tuple[i
 
     published_oid = validate_oid(cli.head_oid or "", "published OID")
     expected_target_oid = validate_oid(cli.expected_target_oid or "", "expected target OID")
-    _, branch_ref = _normalize_heads_ref(cli.remote_branch or "", "--remote-branch")
+    target_branch, branch_ref = _normalize_heads_ref(cli.remote_branch or "", "--remote-branch")
     source_remote = validate_remote_name(cli.source_remote or "")
     target_remote = validate_remote_name(cli.remote or "")
     if source_remote == target_remote:
@@ -1924,6 +2021,15 @@ def _run_sync_published_branch(cli: ParsedCLI, summary: SummaryState) -> tuple[i
     tgt_url = repo_state.validate_remote_endpoints(repo, target_remote)
     if src_url == tgt_url:
         raise FinalizerError(ErrorCode.CLI_INVALID_ARGS, "sync source and target endpoints must differ", final_phase="cli")
+    policy_mod.enforce_declarative_policy(
+        policy,
+        branch=target_branch,
+        requested_paths=[],
+        trailers=[],
+        active_scanners=list(cli.scanners),
+        mutating_commit=False,
+        enforce_scanners=False,
+    )
 
     summary.branch = info.branch
     summary.upstream = info.upstream
@@ -1991,6 +2097,16 @@ def _run_sync_published_branch(cli: ParsedCLI, summary: SummaryState) -> tuple[i
         rng_out = validation.validate_commit_range(repo, info, commits, cli, policy, specs=specs, local_only=False)
         summary.fixture_exceptions.extend(rng_out.fixture_exceptions)
         summary.warnings.extend(rng_out.warnings)
+        summary.policy_verdict = _evaluate_delivery_opa(
+            cli,
+            branch=info.branch,
+            target_branch=target_branch,
+            remote=target_remote,
+            source_remote=source_remote,
+            head_oid=published_oid,
+            commits=commits,
+            changed_paths=rng_out.changed_paths,
+        )
         _assert_local_state_unchanged(repo, baseline, phase="remote_preflight")
         summary.completed_through = "preflight"
         summary.remote_conclusion = "published_source_fast_forward_ready"
@@ -2026,6 +2142,16 @@ def _run_sync_published_branch(cli: ParsedCLI, summary: SummaryState) -> tuple[i
     else:
         if cli.fixture_exceptions:
             raise FinalizerError(ErrorCode.FIXTURE_EXCEPTION_BLOCKED, "already-aligned sync does not consume fixture exceptions", final_phase="remote_preflight")
+        summary.policy_verdict = _evaluate_delivery_opa(
+            cli,
+            branch=info.branch,
+            target_branch=target_branch,
+            remote=target_remote,
+            source_remote=source_remote,
+            head_oid=published_oid,
+            commits=[],
+            changed_paths=[],
+        )
         summary.push_result = "not_needed_already_aligned"
 
     summary.final_phase = "post_verify"

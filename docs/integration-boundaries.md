@@ -14,7 +14,7 @@ Git Finalizer（GF）核心只依赖 Git 与 `PATH` 中的 Python 3.12+（零运
 | Worktree Controller（retirement） | `--retire-local-branch` / `--retire-remote-branch` + `--retirement-plan-id` | `capabilities --json` 中 `branch_retirement_version`、`branch_retirement_verify_version`、`branch_retirement_execution_version` 均为 1 | plan v1、公开 `branch-retirement-execution/v1` 与 `retirement-execution-result/v1` | 缺执行器 → `Worktree Controller is required`；能力拒绝/不匹配 → `Controller capabilities refused or failed` / `required public retirement protocols`；receipt 与 ref 矛盾 → `already records a consumed receipt`；仅有旧 namespace → `legacy codex-worktree namespace` | 只消费公开 status/verify/authorize/complete 与 executions/record；digest 不透明，不读私有文件。CLI 仅检查旧/新 namespace 的目录存在性以产生迁移 blocker |
 | Worktree Controller（integration publication） | 仅 `--publish-integration-candidate` | `capabilities --json` 中 `integration_publication_execution_version` 为 1 | 公开 `integration-publication-session/v1` JSON-line session | 缺执行器 → `Worktree Controller is required`；缺能力 → `required public integration publication protocol`；核验、授权或完成确认拒绝 → blocked；断连/超时先读远端事实再重入 | 只消费公开 identity、verify/authorize/complete 与 producer-observed completion；不读 lease、lock、binding、record、intent 或 prepared receipt 私有文件 |
 | Worktree Controller（reviewed sensitive source） | 仅 `--reviewed-sensitive-source <file>` | 无状态读取；linkage 四字段作为不透明 identity 消费 | review-file schema 由 GF 自身合同定义 | 缺 linkage → `source review 要求完整 Controller linkage` | 无（不触任何 WC state 布局） |
-| Workflow deployment health | 仅 `tool-skill-sync doctor` | 只读 installed Controller capabilities 与 frozen runtime contract | compatibility 中显式列出的 CLI、capability（`>=`）、storage 版本 | 无安装、字节或合同漂移 → `FAIL`；不激活 runtime | Controller 可执行文件名、active runtime 的 `site-packages/worktree_controller/tool_cli_contract.json`、installed instructions 与多客户端 Skills 路径身份；只在 `src/git_finalizer/toolchain/workflow_health.py` 的独立 adapter 内 |
+| Workflow deployment health | 由独立 `agent-toolchain`（`coding-agent-toolchain`）提供 `tool-skill-sync doctor` | 只读 installed Controller capabilities 与 frozen runtime contract | `agent-toolchain/toolchain_compatibility.json` 中显式列出的 CLI、capability（`>=`）、storage 版本 | 无安装、字节或合同漂移 → `FAIL`；不激活 runtime | 本仓库仅保留薄委托层，不再维护重复的 `workflow_health` 实现或跨工具清单 |
 | Snapshot Runner evidence | 仅 `--initial-publish --snapshot <64hex>` | PATH 上的 `snapshot-runner`；调用方环境（含 `XDG_STATE_HOME`）原样传给 producer | 公开 `snapshot-runner read <id> --repo <root> [--field <name>]`，`evidence_schema_version` 1；产物 era、格式与私有存储由 producer 自行校验 | 缺执行器 → `Snapshot Runner is unavailable on PATH`；producer 拒绝 → `Snapshot Runner refused the evidence read (<CODE>)`；`partial`/gap/字段不符 → `snapshot evidence rejected: ...`，永不静默跳过 | 只消费公开 read JSON 与 diff-audit 初始发布字段；不读 store 布局、artifact 文件名或 security epoch |
 | Gitea repository bootstrap | 仅 `--repo-plan` / `--repo-ensure` | 无；目标 URL 每次显式传入，无默认主机 | Gitea REST `/api/v1`（credential-free 探测，凭据走 Git authority） | 缺 `--gitea-url`/`--owner`/`--repo-name`/`--visibility` → argparse 用法错误 exit 2；探测或权限失败 → `BLOCK_INVALID_CONFIG`/`BLOCK_PERMISSION`/`BLOCK_INVALID_OWNER`/`BLOCK_REMOTE_MISMATCH` + `status=blocked` + exit 2（其中 `BLOCK_REMOTE_MISMATCH` 可能在 repository 已创建之后产生，是否变更看 `bootstrap.executed`）；决策无法归类 → `status=failed` + exit 3 | 只读 GET 与显式 POST 的端点形状集中于此 companion；POST 只在决策为 `CREATE_ALLOWED` 且调用方显式给出 `--repo-ensure` 时发出（GF 侧不设交互确认门，显式命令本身即授权边界） |
 
@@ -117,17 +117,16 @@ Git Finalizer（GF）核心只依赖 Git 与 `PATH` 中的 Python 3.12+（零运
 强制范围是**生产代码面**：根入口 `git-finalize`、`tool-skill-sync`、`tool-temp-dir` 与
 `src/git_finalizer/**/*.py`，按文件系统枚举（含未纳入 git 的同类新文件）。测试 fixture、文档与本文件、
 Skill 参考和 `.gitea/workflows` 不在该范围内：前者必须能构造外部状态才能验证合同，后者不含
-运行时布局推导。`src/git_finalizer/toolchain/tool_skill_sync.py` 会按**名称**引用 sibling 工具（它是安装器），但
-不引用任何对端 state 布局；下面的 ledger 因此按布局字面量与外部可执行文件探测位点约束它。
+运行时布局推导。`src/git_finalizer/toolchain/*` 仅作为到权威 `agent-toolchain` 包的薄兼容委托与本仓自检辅助，不持有任何对端 state 布局；下面的 ledger 因此按布局字面量与外部可执行文件探测位点约束生产代码面。
 
 - `codex-worktree` 只允许出现在 retirement adapter 的 namespace 迁移 blocker。
 - `worktree-controller/v1` 状态根只允许出现在 retirement adapter 的目录存在性检查。
 - `repo.lock`、`publication-lease` 及 allocation/intent/prepared receipt 私有布局禁止出现在生产代码。
 - `branch-retirement-plans`/`branch-retirement-receipts` 文件名和 `worktree-policy.toml` policy term
   禁止出现在生产代码；retirement 只消费公开接口。
-- `worktree-controller` 可执行文件探测（`which("worktree-controller")`）只允许在 retirement、
-  integration publication protocol companions 与 read-only deployment-health adapter；核心生命周期不得按名字调用 controller。
-- active runtime frozen contract 路径只允许在 deployment-health adapter。
+- `worktree-controller` 可执行文件探测（`which("worktree-controller")`）只允许在 retirement 与
+  integration publication protocol companions；核心生命周期不得按名字调用 controller。
+- active runtime frozen contract 路径不属于本仓库生产代码（由 `agent-toolchain` 持有）。
 - retirement adapter 识别 public CLI schema 中 execution/v1 的精确 capability 描述；
   working/index/history 共用 assignment 判定，不按文件名豁免 JSON；其它敏感赋值和
   key/token 签名保持拒绝，重复键或非法 JSON 不进入 schema 描述处理。

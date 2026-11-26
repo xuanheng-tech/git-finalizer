@@ -50,9 +50,11 @@ VALUE_FLAGS = frozenset(
         "--lease-id",
         "--run-id",
         "--gitea-url",
+        "--gitea-profile",
         "--owner",
         "--repo-name",
         "--visibility",
+        "--description",
         "--remote-scheme",
         "--timeout",
         "--repository-id",
@@ -139,6 +141,7 @@ class ParsedCLI:
     sarif_cmd: str | None = None
     opa_policy: str | None = None
     opa_query: str = "data.git_finalizer.delivery.deny"
+    opa_query_seen: bool = False
     paths: list[str] = dataclasses.field(default_factory=list)
     unknown_flags: list[str] = dataclasses.field(default_factory=list)
     parse_error: str | None = None
@@ -234,8 +237,8 @@ Usage:
   git-finalize --publish-integration-candidate <oid> --repo <candidate> --lease-id <id> --run-id <run> [--summary]
   git-finalize --retire-remote-branch <branch> --remote <remote> --integrated-into <ref> --expected-remote-oid <oid> --expected-integrated-oid <oid> --retirement-plan-id <64hex> --repo <repo>
   git-finalize --retire-local-branch <branch> --remote <remote> --integrated-into <ref> --expected-local-oid <oid> --expected-integrated-oid <oid> --retirement-plan-id <64hex> --repo <repo>
-  git-finalize --repo-plan --repo <repo> --gitea-url <url> --owner <owner> --repo-name <name> --visibility <private|public> [--summary]
-  git-finalize --repo-ensure --repo <repo> --gitea-url <url> --owner <owner> --repo-name <name> --visibility <private|public> [--add-origin] [--summary]
+  git-finalize --repo-plan --repo <repo> --gitea-url <url> [--gitea-profile <name>] --owner <owner> --repo-name <name> --visibility <private|public> [--summary]
+  git-finalize --repo-ensure --repo <repo> --gitea-url <url> [--gitea-profile <name>] --owner <owner> --repo-name <name> --visibility <private|public> [--description <text>] [--add-origin] [--summary]
 
 Options:
   --mode <normal|verify-only|commit-only>   Execution mode
@@ -480,6 +483,7 @@ def parse_cli(argv: list[str]) -> ParsedCLI:
                 parsed.opa_policy = value
             elif flag == "--opa-query":
                 parsed.opa_query = value
+                parsed.opa_query_seen = True
             idx += step
             continue
 
@@ -838,6 +842,8 @@ def parse_cli(argv: list[str]) -> ParsedCLI:
         or parsed.merge_parent
         or parsed.paths
         or parsed.snapshot
+        or parsed.opa_policy is not None
+        or parsed.opa_query_seen
     ):
         disallowed = {
             "--message",
@@ -848,6 +854,8 @@ def parse_cli(argv: list[str]) -> ParsedCLI:
             "--reviewed-sensitive-source",
             "--merge-parent",
             "--snapshot",
+            "--opa-policy",
+            "--opa-query",
         }
         suggested = _strip_paths_after_separator(_strip_flags(argv, disallowed, value_flags=disallowed))
         _set_cli_error(

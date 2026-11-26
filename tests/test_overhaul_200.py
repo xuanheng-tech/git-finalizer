@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,7 +17,6 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from git_finalizer import __version__ as GF_VERSION
 from git_finalizer.delivery import (
     content_scan,
     policy,
@@ -30,17 +28,6 @@ from git_finalizer.delivery import (
 from git_finalizer.errors import ErrorCode, FinalizerError
 
 FINALIZER = ROOT / "git-finalize"
-SKILL_SYNC = ROOT / "tool-skill-sync"
-
-
-_CLIENT_HOME_ENV_VARS = (
-    "CODEX_HOME",
-    "CLAUDE_CONFIG_DIR",
-    "GEMINI_HOME",
-    "CURSOR_HOME",
-    "QODER_HOME",
-    "QODER_CN_HOME",
-)
 
 
 def _clean_env(extra: dict[str, str] | None = None, *, home: Path | None = None) -> dict[str, str]:
@@ -50,7 +37,6 @@ def _clean_env(extra: dict[str, str] | None = None, *, home: Path | None = None)
         "GIT_WORK_TREE",
         "GIT_INDEX_FILE",
         "GIT_OBJECT_DIRECTORY",
-        *_CLIENT_HOME_ENV_VARS,
     ):
         env.pop(key, None)
     env.update(
@@ -109,24 +95,6 @@ class Overhaul200Tests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
-
-    def _isolated_client_env(
-        self,
-        home: Path | None = None,
-        extra: dict[str, str] | None = None,
-    ) -> dict[str, str]:
-        base = home or self.home
-        client_env = {
-            "CODEX_HOME": str(base / ".codex"),
-            "CLAUDE_CONFIG_DIR": str(base / ".claude"),
-            "GEMINI_HOME": str(base / ".gemini"),
-            "CURSOR_HOME": str(base / ".cursor"),
-            "QODER_HOME": str(base / ".qoder"),
-            "QODER_CN_HOME": str(base / ".qoder-cn"),
-        }
-        if extra:
-            client_env.update(extra)
-        return _clean_env(client_env, home=base)
 
     def _run_finalizer(
         self, *args: str, extra_env: dict[str, str] | None = None
@@ -320,6 +288,13 @@ class Overhaul200Tests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
         summary = json.loads(res.stdout)
         self.assertEqual(summary["status"], "success")
+        self.assertEqual(
+            summary["mode_result"]["trailers_applied"],
+            [
+                "Assisted-by: claude-sonnet",
+                "Agent-Trace-Ref: urn:trace:run-42",
+            ],
+        )
         body = _git(repo, "log", "-1", "--format=%B")
         self.assertIn("Assisted-by: claude-sonnet", body)
         self.assertIn("Agent-Trace-Ref: urn:trace:run-42", body)
@@ -691,647 +666,357 @@ class Overhaul200Tests(unittest.TestCase):
         )
         self.assertEqual((norm, host, port), ("http://127.0.0.1:3000", "127.0.0.1", 3000))
 
-    def test_multi_client_skill_install_and_check_without_shared_root_leak(self) -> None:
-        agents_root = self.home / ".agents"
-        bin_dir = self.root / "bin"
-        hooks_dir = self.root / "hooks"
-        bin_dir.mkdir()
-        hooks_dir.mkdir()
-        codex_home = self.home / ".codex"
-        claude_home = self.home / ".claude"
-        gemini_home = self.home / ".gemini"
-        cursor_home = self.home / ".cursor"
-        qoder_home = self.home / ".qoder"
-        qoder_cn_home = self.home / ".qoder-cn"
-        for d in (codex_home, claude_home, gemini_home, cursor_home, qoder_home, qoder_cn_home):
-            d.mkdir()
-
-        common_args = [
-            str(SKILL_SYNC),
-            "--source-repo",
-            f"git-finalizer={ROOT}",
-            "--agents-root",
-            str(agents_root),
-            "--bin-dir",
-            str(bin_dir),
-            "--hooks-dir",
-            str(hooks_dir),
-        ]
-        client_flags = [
-            "--codex-home",
-            str(codex_home),
-            "--claude-home",
-            str(claude_home),
-            "--gemini-home",
-            str(gemini_home),
-            "--cursor-home",
-            str(cursor_home),
-            "--qoder-home",
-            str(qoder_home),
-            "--qoder-cn-home",
-            str(qoder_cn_home),
-        ]
-        isolated_env = self._isolated_client_env(self.home)
-
-        res_inst = subprocess.run(
-            [*common_args, "skill-install", *client_flags],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_inst.returncode, 0, msg=res_inst.stderr or res_inst.stdout)
-        install_doc = json.loads(res_inst.stdout)
-        self.assertEqual(install_doc["status"], "INSTALLED")
-        self.assertFalse((agents_root / "skills" / "synced").exists())
-
-        resolved_fixture_root = self.root.resolve()
-        for cdir in (claude_home, qoder_cn_home):
-            for sname in ("git-change-delivery", "three-tool-git-workflow"):
-                link = cdir / "skills" / sname
-                self.assertTrue(link.is_symlink(), msg=f"missing per-skill symlink {sname} in {cdir}")
-                target = (agents_root / "skills" / sname).resolve()
-                self.assertEqual(link.resolve(), target)
-                self.assertTrue(link.resolve().is_relative_to(resolved_fixture_root))
-                self.assertTrue(Path(os.readlink(link)).resolve().is_relative_to(resolved_fixture_root))
-
-        for cname, cdir in (("codex", codex_home), ("cursor", cursor_home), ("qoder", qoder_home)):
-            self.assertEqual(install_doc["clients"][cname]["status"], "NATIVE")
-            self.assertFalse((cdir / "skills" / "git-change-delivery").exists())
-            self.assertFalse((cdir / "skills" / "git-change-delivery").is_symlink())
-
-        gemini_cfg = json.loads((gemini_home / "config" / "skills.json").read_text(encoding="utf-8"))
-        self.assertNotIn("paths", gemini_cfg)
-        self.assertEqual(gemini_cfg["entries"], [{"path": str((agents_root / "skills").resolve())}])
-
-        res_chk = subprocess.run(
-            [*common_args, "skill-check", *client_flags],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_chk.returncode, 0, msg=res_chk.stderr or res_chk.stdout)
-        chk_doc = json.loads(res_chk.stdout)
-        self.assertEqual(chk_doc["status"], "PASS")
-        self.assertEqual(chk_doc["client_status"], "PASS")
-        self.assertEqual(
-            chk_doc["clients_summary"],
-            {
-                "status": "PASS",
-                "counts": {"PASS": 6, "DRIFT": 0, "FAIL": 0, "SKIP": 0},
-                "passed": ["claude", "codex", "cursor", "gemini", "qoder", "qoder-cn"],
-                "drifted": [],
-                "failing": [],
-                "skipped": [],
-            },
-        )
-        for cname in ("codex", "claude", "gemini", "cursor", "qoder", "qoder-cn"):
-            self.assertEqual(chk_doc["clients"][cname]["status"], "PASS")
-        self.assertEqual(
-            chk_doc["clients"]["qoder-cn"]["per_skill_links"],
-            {"git-change-delivery": True, "three-tool-git-workflow": True},
-        )
-        self.assertEqual(chk_doc["clients"]["qoder-cn"]["invalid_links"], [])
-
-        # Verify default HOME/QODER_CN_HOME env isolation without explicit --*-home flags.
-        env_home = self.root / "env-only-home"
-        env_home.mkdir()
-        (env_home / ".qoder-cn").mkdir()
-        env_only = self._isolated_client_env(env_home)
-        res_env_inst = subprocess.run(
-            [*common_args, "skill-install"],
-            capture_output=True,
-            text=True,
-            env=env_only,
-            check=False,
-        )
-        self.assertEqual(res_env_inst.returncode, 0, msg=res_env_inst.stderr or res_env_inst.stdout)
-        for sname in ("git-change-delivery", "three-tool-git-workflow"):
-            qcn_link = env_home / ".qoder-cn" / "skills" / sname
-            self.assertTrue(qcn_link.is_symlink())
-            self.assertEqual(qcn_link.resolve(), (agents_root / "skills" / sname).resolve())
-            self.assertTrue(qcn_link.resolve().is_relative_to(resolved_fixture_root))
-
-    def test_gemini_agy_skills_json_lossless_and_legacy_tolerance(self) -> None:
-        agents_root = self.home / ".agents"
-        gemini_home = self.home / ".gemini"
-        (gemini_home / "config").mkdir(parents=True)
-        cfg_path = gemini_home / "config" / "skills.json"
-        original_cfg = {
-            "inherits": [{"path": "/shared/base/skills.json", "include_only": ["linter"]}],
-            "entries": [{"path": "/custom/team/skills", "exclude": ["experimental-.*"], "note": "keep"}],
-            "custom_extra": {"preserve": True},
-        }
-        cfg_path.write_text(json.dumps(original_cfg, indent=2) + "\n", encoding="utf-8")
-
-        base_cmd = [
-            str(SKILL_SYNC),
-            "--source-repo",
-            f"git-finalizer={ROOT}",
-            "--agents-root",
-            str(agents_root),
-        ]
-        isolated_env = self._isolated_client_env(self.home)
-
-        res1 = subprocess.run(
-            [*base_cmd, "skill-install"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res1.returncode, 0, msg=res1.stderr or res1.stdout)
-        after1 = json.loads(cfg_path.read_text(encoding="utf-8"))
-        self.assertNotIn("paths", after1)
-        self.assertEqual(after1["inherits"], original_cfg["inherits"])
-        self.assertEqual(after1["custom_extra"], original_cfg["custom_extra"])
-        self.assertEqual(after1["entries"][0], original_cfg["entries"][0])
-        self.assertEqual(after1["entries"][1], {"path": str((agents_root / "skills").resolve())})
-
-        # Second install must be idempotent without duplicating entries or mutating existing objects.
-        raw_before_second = cfg_path.read_text(encoding="utf-8")
-        res2 = subprocess.run(
-            [*base_cmd, "skill-install"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res2.returncode, 0, msg=res2.stderr or res2.stdout)
-        self.assertEqual(cfg_path.read_text(encoding="utf-8"), raw_before_second)
-
-        # Home-relative (~/) entry with filter is recognized and preserved without duplication.
-        tilde_cfg = {
-            "inherits": original_cfg["inherits"],
-            "entries": [{"path": "~/.agents/skills", "exclude": ["scratch-.*"]}],
-        }
-        cfg_path.write_text(json.dumps(tilde_cfg, indent=2) + "\n", encoding="utf-8")
-        raw_tilde = cfg_path.read_text(encoding="utf-8")
-        res_tilde_chk = subprocess.run(
-            [*base_cmd, "skill-check"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_tilde_chk.returncode, 0, msg=res_tilde_chk.stderr or res_tilde_chk.stdout)
-        tilde_chk = json.loads(res_tilde_chk.stdout)
-        self.assertEqual(tilde_chk["clients"]["gemini"]["status"], "PASS")
-        self.assertEqual(
-            tilde_chk["clients"]["gemini"]["registered_paths"],
-            [str((agents_root / "skills").resolve())],
-        )
-        res_tilde_inst = subprocess.run(
-            [*base_cmd, "skill-install"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_tilde_inst.returncode, 0, msg=res_tilde_inst.stderr or res_tilde_inst.stdout)
-        self.assertEqual(cfg_path.read_text(encoding="utf-8"), raw_tilde)
-
-        # Relative path resolves against gemini_dir.parent per AGY json_configs.md.
-        cfg_path.write_text(json.dumps({"entries": [{"path": ".agents/skills"}]}) + "\n", encoding="utf-8")
-        res_rel = subprocess.run(
-            [*base_cmd, "skill-check"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_rel.returncode, 0, msg=res_rel.stderr or res_rel.stdout)
-        self.assertEqual(json.loads(res_rel.stdout)["clients"]["gemini"]["status"], "PASS")
-
-        # Legacy paths list is tolerated on read.
-        cfg_path.write_text(
-            json.dumps({"paths": [str((agents_root / "skills").resolve())]}) + "\n",
+    def _write_opa_stub(self, directory: Path) -> tuple[Path, Path, Path]:
+        opa_bin = directory / "opa_bin"
+        opa_bin.mkdir(parents=True, exist_ok=True)
+        input_log = directory / "opa_inputs.jsonl"
+        opa_exe = opa_bin / "opa"
+        opa_exe.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env python3",
+                    "import json, os, sys",
+                    "raw_in = sys.stdin.read()",
+                    "with open(os.environ['OPA_INPUT_LOG'], 'a', encoding='utf-8') as f:",
+                    "    f.write(raw_in.strip() + '\\n')",
+                    "mode = os.environ.get('OPA_MODE', 'allow')",
+                    "val = [] if mode == 'allow' else ['deny: opa blocked existing-commit delivery']",
+                    "print(json.dumps({'result': [{'expressions': [{'value': val}]}]}))",
+                ]
+            )
+            + "\n",
             encoding="utf-8",
         )
-        res_legacy = subprocess.run(
-            [*base_cmd, "skill-check"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_legacy.returncode, 0, msg=res_legacy.stderr or res_legacy.stdout)
-        self.assertEqual(json.loads(res_legacy.stdout)["clients"]["gemini"]["status"], "PASS")
+        opa_exe.chmod(0o700)
+        rego = directory / "delivery.rego"
+        rego.write_text("package git_finalizer.delivery\ndeny := []\n", encoding="utf-8")
+        return opa_bin, rego, input_log
 
-        # Malformed entries schema fails closed on check and install.
-        cfg_path.write_text(json.dumps({"entries": [{"not_path": "x"}]}) + "\n", encoding="utf-8")
-        res_bad_chk = subprocess.run(
-            [*base_cmd, "skill-check"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_bad_chk.returncode, 0, msg=res_bad_chk.stderr or res_bad_chk.stdout)
-        bad_doc = json.loads(res_bad_chk.stdout)
-        self.assertEqual(bad_doc["status"], "PASS")
-        self.assertEqual(bad_doc["clients"]["gemini"]["status"], "FAIL")
-        self.assertEqual(bad_doc["client_status"], "FAIL")
+    def test_opa_policy_enforced_across_all_six_existing_commit_modes_and_policy_consistency(self) -> None:
+        opa_dir = self.root / "opa_six"
+        opa_bin, rego, input_log = self._write_opa_stub(opa_dir)
+        base_path = f"{opa_bin}:{os.environ.get('PATH', '')}"
 
-        res_bad_inst = subprocess.run(
-            [*base_cmd, "skill-install"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_bad_inst.returncode, 2)
+        def opa_env(mode: str) -> dict[str, str]:
+            return {"PATH": base_path, "OPA_MODE": mode, "OPA_INPUT_LOG": str(input_log)}
 
-        # Symlinked skills.json fails closed on check and install.
-        real_target = self.root / "external-skills.json"
-        real_target.write_text(json.dumps({"entries": [{"path": str(agents_root / "skills")}]}), encoding="utf-8")
-        cfg_path.unlink()
-        os.symlink(str(real_target), cfg_path)
-        res_sym_chk = subprocess.run(
-            [*base_cmd, "skill-check"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_sym_chk.returncode, 0, msg=res_sym_chk.stderr or res_sym_chk.stdout)
-        self.assertEqual(json.loads(res_sym_chk.stdout)["clients"]["gemini"]["status"], "FAIL")
-        res_sym_inst = subprocess.run(
-            [*base_cmd, "skill-install"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_sym_inst.returncode, 2)
-
-    def test_native_clients_broken_links_and_client_summary_semantics(self) -> None:
-        agents_root = self.home / ".agents"
-        base_cmd = [
-            str(SKILL_SYNC),
-            "--source-repo",
-            f"git-finalizer={ROOT}",
-            "--agents-root",
-            str(agents_root),
-        ]
-        isolated_env = self._isolated_client_env(self.home)
-
-        # 1. All client homes absent -> payload PASS + client_status SKIP.
-        res_inst = subprocess.run(
-            [*base_cmd, "skill-install"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_inst.returncode, 0, msg=res_inst.stderr or res_inst.stdout)
-
-        res_skip = subprocess.run(
-            [*base_cmd, "skill-check", "--strict-clients"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_skip.returncode, 0, msg=res_skip.stderr or res_skip.stdout)
-        skip_doc = json.loads(res_skip.stdout)
-        self.assertEqual(skip_doc["status"], "PASS")
-        self.assertEqual(skip_doc["client_status"], "SKIP")
-        self.assertEqual(skip_doc["clients_summary"]["counts"], {"PASS": 0, "DRIFT": 0, "FAIL": 0, "SKIP": 6})
-
-        # 2. Native Cursor & Qoder pass without per-client links; missing Claude link gives payload PASS + client DRIFT.
-        cursor_home = self.home / ".cursor"
-        qoder_home = self.home / ".qoder"
-        claude_home = self.home / ".claude"
-        qoder_cn_home = self.home / ".qoder-cn"
-        for d in (cursor_home, qoder_home, claude_home, qoder_cn_home):
-            d.mkdir()
-        # Give qoder-cn valid links, leave claude missing links -> DRIFT.
-        (qoder_cn_home / "skills").mkdir()
-        for sname in ("git-change-delivery", "three-tool-git-workflow"):
-            os.symlink(str(agents_root / "skills" / sname), qoder_cn_home / "skills" / sname)
-
-        res_drift = subprocess.run(
-            [*base_cmd, "skill-check"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_drift.returncode, 0, msg=res_drift.stderr or res_drift.stdout)
-        drift_doc = json.loads(res_drift.stdout)
-        self.assertEqual(drift_doc["status"], "PASS")
-        self.assertEqual(drift_doc["client_status"], "DRIFT")
-        self.assertEqual(drift_doc["clients"]["cursor"]["status"], "PASS")
-        self.assertTrue(drift_doc["clients"]["cursor"]["uses_shared_root"])
-        self.assertEqual(drift_doc["clients"]["qoder"]["status"], "PASS")
-        self.assertTrue(drift_doc["clients"]["qoder"]["uses_shared_root"])
-        self.assertEqual(drift_doc["clients"]["qoder-cn"]["status"], "PASS")
-        self.assertEqual(drift_doc["clients"]["claude"]["status"], "DRIFT")
-        self.assertEqual(drift_doc["clients_summary"]["drifted"], ["claude"])
-        self.assertEqual(drift_doc["clients_summary"]["passed"], ["cursor", "qoder", "qoder-cn"])
-
-        res_drift_strict = subprocess.run(
-            [*base_cmd, "skill-check", "--strict-clients"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_drift_strict.returncode, 1)
-        self.assertEqual(json.loads(res_drift_strict.stdout)["status"], "PASS")
-        self.assertEqual(json.loads(res_drift_strict.stdout)["client_status"], "DRIFT")
-
-        # 3. Broken /tmp/... symlinks in Cursor, Qoder, and Qoder CN must FAIL (never masked by native discovery).
-        (cursor_home / "skills").mkdir()
-        os.symlink("/tmp/nonexistent-stale-root/agents/skills/git-change-delivery", cursor_home / "skills" / "git-change-delivery")
-        (qoder_home / "skills").mkdir()
-        wrong_target = self.root / "wrong-skill"
-        wrong_target.mkdir()
-        os.symlink(str(wrong_target), qoder_home / "skills" / "three-tool-git-workflow")
-        (qoder_cn_home / "skills" / "git-change-delivery").unlink()
-        os.symlink("/tmp/nonexistent-stale-root/agents/skills/git-change-delivery", qoder_cn_home / "skills" / "git-change-delivery")
-
-        res_fail = subprocess.run(
-            [*base_cmd, "skill-check"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        # Default exit code preserves payload compatibility (status == PASS -> exit 0).
-        self.assertEqual(res_fail.returncode, 0, msg=res_fail.stderr or res_fail.stdout)
-        fail_doc = json.loads(res_fail.stdout)
-        self.assertEqual(fail_doc["status"], "PASS")
-        self.assertEqual(fail_doc["client_status"], "FAIL")
-        self.assertEqual(fail_doc["clients"]["cursor"]["status"], "FAIL")
-        self.assertEqual(fail_doc["clients"]["cursor"]["invalid_links"], ["git-change-delivery"])
-        self.assertEqual(fail_doc["clients"]["qoder"]["status"], "FAIL")
-        self.assertEqual(fail_doc["clients"]["qoder"]["invalid_links"], ["three-tool-git-workflow"])
-        self.assertEqual(fail_doc["clients"]["qoder-cn"]["status"], "FAIL")
-        self.assertEqual(fail_doc["clients"]["qoder-cn"]["invalid_links"], ["git-change-delivery"])
-        self.assertEqual(fail_doc["clients_summary"]["failing"], ["cursor", "qoder", "qoder-cn"])
-        self.assertEqual(fail_doc["clients_summary"]["drifted"], ["claude"])
-
-        res_fail_strict = subprocess.run(
-            [*base_cmd, "skill-check", "--strict-clients"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_fail_strict.returncode, 1)
-
-        # skill-install fails closed on broken/wrong symlinks in native clients (cursor/qoder)
-        # before mutating link-managed clients.
-        res_fail_inst = subprocess.run(
-            [*base_cmd, "skill-install"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_fail_inst.returncode, 2)
-        self.assertFalse((claude_home / "skills").exists())
-
-        # 4. Shadowing non-symlink dir, whole-root symlink, and non-dir skills path all FAIL.
-        shutil.rmtree(cursor_home / "skills")
-        (cursor_home / "skills" / "git-change-delivery").mkdir(parents=True)
-        shutil.rmtree(qoder_home / "skills")
-        os.symlink(str(agents_root / "skills"), qoder_home / "skills")
-        (claude_home / "skills").write_text("not-a-dir\n", encoding="utf-8")
-        res_edge = subprocess.run(
-            [*base_cmd, "skill-check"],
-            capture_output=True,
-            text=True,
-            env=isolated_env,
-            check=False,
-        )
-        self.assertEqual(res_edge.returncode, 0, msg=res_edge.stderr or res_edge.stdout)
-        edge_doc = json.loads(res_edge.stdout)
-        self.assertEqual(edge_doc["clients"]["cursor"]["status"], "FAIL")
-        self.assertEqual(edge_doc["clients"]["cursor"]["invalid_links"], ["git-change-delivery"])
-        self.assertEqual(edge_doc["clients"]["qoder"]["status"], "FAIL")
-        self.assertIn("whole-root symlink", edge_doc["clients"]["qoder"]["error"])
-        self.assertEqual(edge_doc["clients"]["claude"]["status"], "FAIL")
-        self.assertIn("not a directory", edge_doc["clients"]["claude"]["error"])
-
-    def test_wheel_installed_tool_skill_sync_doctor_and_source_files_upgrade(self) -> None:
-        from git_finalizer.toolchain import tool_skill_sync as sync
-
-        # 1. Offline uv-tool wheel install from checkout + doctor outside repository root.
-        uv_tools = self.root / "uv-tools"
-        uv_bin = self.root / "uv-bin"
-        uv_bin.mkdir()
-        install_env = {
-            **_clean_env(),
-            "UV_TOOL_DIR": str(uv_tools),
-            "UV_TOOL_BIN_DIR": str(uv_bin),
-            "TOOL_SKILL_SYNC_SOURCE_ROOT": str(ROOT.parent),
-        }
-        wheel_dir = self.root / "wheelhouse"
-        wheel_dir.mkdir()
-        build_res = subprocess.run(
-            ["uv", "build", "--wheel", "--offline", "--out-dir", str(wheel_dir), str(ROOT)],
-            capture_output=True,
-            text=True,
-            env=install_env,
-            check=False,
-        )
-        self.assertEqual(build_res.returncode, 0, msg=build_res.stderr or build_res.stdout)
-        wheels = list(wheel_dir.glob("*.whl"))
-        self.assertEqual(len(wheels), 1, wheels)
-
-        inst_res = subprocess.run(
-            ["uv", "tool", "install", "--force", "--offline", "--no-build", str(wheels[0])],
-            capture_output=True,
-            text=True,
-            env=install_env,
-            check=False,
-        )
-        self.assertEqual(inst_res.returncode, 0, msg=inst_res.stderr or inst_res.stdout)
-
-        # 1b. Also test without TOOL_SKILL_SYNC_SOURCE_ROOT or --source-repo from an external cwd.
-        plain_venv = self.root / "plain-venv"
-        subprocess.run([sys.executable, "-m", "venv", str(plain_venv)], check=True)
-        subprocess.run(
-            ["uv", "pip", "install", "--offline", "--no-index", "--python", str(plain_venv / "bin/python"), str(wheels[0])],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        no_env_doc = subprocess.run(
-            [str(plain_venv / "bin/tool-skill-sync"), "doctor", "--repo", str(ROOT), "--summary"],
-            cwd=str(self.root),
-            capture_output=True,
-            text=True,
-            env=_clean_env(),
-            check=False,
-        )
-        self.assertIn(no_env_doc.returncode, (0, 1), msg=no_env_doc.stderr or no_env_doc.stdout)
-        self.assertNotIn("venv", no_env_doc.stderr)
-        self.assertEqual(json.loads(no_env_doc.stdout)["operation"], "doctor")
-
-        doc_res = subprocess.run(
-            [
-                str(uv_bin / "tool-skill-sync"),
-                "--source-repo",
-                f"git-finalizer={ROOT}",
-                "doctor",
-                "--repo",
-                str(ROOT),
-                "--summary",
-            ],
-            cwd=str(self.root),
-            capture_output=True,
-            text=True,
-            env=install_env,
-            check=False,
-        )
-        self.assertIn(doc_res.returncode, (0, 1), msg=doc_res.stderr or doc_res.stdout)
-        self.assertNotIn("venv", doc_res.stderr)
-        doc_json = json.loads(doc_res.stdout)
-        self.assertEqual(doc_json["operation"], "doctor")
-
-        # 2. End-to-end 1.x source_files -> 2.0.0 python_console_scripts upgrade + bundle activation.
-        sources_root = self.root / "sources"
-        sources_root.mkdir()
-        gf_repo = sources_root / "git-finalizer"
-        gf_repo.mkdir()
-        shutil.copytree(ROOT / "src", gf_repo / "src")
-        shutil.copytree(ROOT / "skills", gf_repo / "skills")
-        shutil.copy2(ROOT / "pyproject.toml", gf_repo / "pyproject.toml")
-        shutil.copy2(ROOT / "README.md", gf_repo / "README.md")
-        shutil.copy2(ROOT / "LICENSE", gf_repo / "LICENSE")
-        shutil.copy2(ROOT / "toolchain_compatibility.json", gf_repo / "toolchain_compatibility.json")
-        shutil.copy2(ROOT / "tool_cli_contract.json", gf_repo / "tool_cli_contract.json")
-
-        for rel, ver in (
-            ("git-finalize", "1.9.9"),
-            ("tool-skill-sync", "1.9.9"),
-            ("tool-temp-dir", "1.9.9"),
-        ):
-            p = gf_repo / rel
-            p.write_text(f"#!/usr/bin/env sh\nVERSION='{ver}'\necho '{rel} {ver}'\n", encoding="utf-8")
-            p.chmod(0o755)
-        (gf_repo / "legacy_sidecar.py").write_text("# legacy helper\n", encoding="utf-8")
-        (gf_repo / "tooling").mkdir()
-        (gf_repo / "tooling" / "tool_skill_sync.py").write_text('VERSION = "1.9.9"\n', encoding="utf-8")
-
-        legacy_contract = json.loads((ROOT / "tool_cli_contract.json").read_text(encoding="utf-8"))
-        legacy_contract["tool_version"] = "1.9.9"
-        (gf_repo / "tool_cli_contract.json").write_bytes(sync.canonical_json(legacy_contract))
-        legacy_manifest = {
-            "schema_version": 2,
-            "tool_name": "git-finalizer",
-            "tool_version": "1.9.9",
-            "tool_commit": "@release",
-            "compatible_toolchain_contract_version": 6,
-            "skill_contract_version": 2,
-            "canonical_skill": {"owner": "git-finalizer", "path": "skills/git-change-delivery/SKILL.md"},
-            "canonical_skill_sha256": sync.tree_sha256(gf_repo / "skills/git-change-delivery", sync.SKILL_PAYLOAD),
-            "compatibility_skill": {
-                "name": sync.COMPATIBILITY_SKILL_NAME,
-                "path": f"skills/{sync.COMPATIBILITY_SKILL_NAME}/SKILL.md",
-                "sha256": sync.sha256_file(gf_repo / f"skills/{sync.COMPATIBILITY_SKILL_NAME}/SKILL.md"),
-            },
-            "public_cli_contract_sha256": sync.sha256_file(gf_repo / "tool_cli_contract.json"),
-            "executable": {
-                "kind": "source_files",
-                "entrypoints": ["git-finalize", "tool-skill-sync", "tool-temp-dir"],
-                "paths": [
-                    "git-finalize",
-                    "tool-skill-sync",
-                    "tool-temp-dir",
-                    "legacy_sidecar.py",
-                    "tooling/tool_skill_sync.py",
-                ],
-                "production_targets": {
-                    "git-finalize": "bin/git-finalize",
-                    "tool-skill-sync": "bin/tool-skill-sync",
-                    "tool-temp-dir": "bin/tool-temp-dir",
-                    "legacy_sidecar.py": "bin/legacy_sidecar.py",
-                    "tooling/tool_skill_sync.py": "bin/tool-skill-sync-support/tool_skill_sync.py",
-                },
-            },
-            "install_targets": {
-                "skill_directory": "git-change-delivery",
-                "stable_entries": ["git-finalize", "tool-skill-sync", "tool-temp-dir"],
-            },
-        }
-        (gf_repo / "tool_skill_manifest.json").write_bytes(sync.canonical_json(legacy_manifest))
-        for file_path in (gf_repo / "skills").rglob("*"):
-            if file_path.is_file():
-                file_path.chmod(file_path.stat().st_mode & ~0o022)
-        git_env = _clean_env()
-        subprocess.run(["git", "-C", str(gf_repo), "init", "-q", "-b", "main"], env=git_env, check=True)
-        subprocess.run(["git", "-C", str(gf_repo), "config", "user.name", "Test"], env=git_env, check=True)
-        subprocess.run(["git", "-C", str(gf_repo), "config", "user.email", "t@example.invalid"], env=git_env, check=True)
-        subprocess.run(["git", "-C", str(gf_repo), "add", "-A"], env=git_env, check=True)
-        subprocess.run(["git", "-C", str(gf_repo), "commit", "-qm", "legacy"], env=git_env, check=True)
-
-        install_root = self.root / "sync-state"
-        agents_root = self.root / "agents"
-        agents_root.mkdir()
-        bin_dir = self.root / "prod-bin"
-        bin_dir.mkdir()
-        hooks_dir = self.root / "hooks"
-        hooks_dir.mkdir()
-        for rel in ("git-finalize", "tool-skill-sync", "tool-temp-dir", "legacy_sidecar.py"):
-            shutil.copy2(gf_repo / rel, bin_dir / rel)
-        support_dir = bin_dir / "tool-skill-sync-support"
-        support_dir.mkdir()
-        shutil.copy2(gf_repo / "tooling" / "tool_skill_sync.py", support_dir / "tool_skill_sync.py")
-        sync.install(
-            sync.Sources(sources_root),
-            "git-finalizer",
-            install_root,
-            allow_dirty_source=False,
-            activate_production=True,
-            agents_root=agents_root,
-            bin_dir=bin_dir,
-            hooks_dir=hooks_dir,
-        )
-        self.assertTrue((bin_dir / "legacy_sidecar.py").is_file())
-
-        # Transition fake checkout to 2.0.0 python_console_scripts.
-        for name in ("git-finalize", "tool-skill-sync", "tool-temp-dir", "legacy_sidecar.py"):
-            shutil.copy2(ROOT / name, gf_repo / name) if (ROOT / name).exists() else (gf_repo / name).unlink()
-        shutil.rmtree(gf_repo / "tooling")
-        shutil.copy2(ROOT / "tool_cli_contract.json", gf_repo / "tool_cli_contract.json")
-        shutil.copy2(ROOT / "tool_skill_manifest.json", gf_repo / "tool_skill_manifest.json")
-        subprocess.run(["git", "-C", str(gf_repo), "add", "-A"], env=git_env, check=True)
-        subprocess.run(["git", "-C", str(gf_repo), "commit", "-qm", "v2"], env=git_env, check=True)
-
-        sources_v2 = sync.Sources(sources_root)
-        up_env = {**_clean_env(), "UV_TOOL_DIR": str(self.root / "uv-tools-v2")}
-        with mock.patch.dict(os.environ, up_env):
-            up = sync.upgrade(sources_v2, "git-finalizer", bin_dir=bin_dir)
-        self.assertEqual(up["status"], "UPGRADED")
-        self.assertEqual(up["previous_version"], "1.9.9")
-        self.assertEqual(up["target_version"], GF_VERSION)
-
-        # Activate production bundle: obsolete legacy_sidecar.py retires while new console scripts remain intact.
-        with mock.patch.dict(os.environ, up_env):
-            act = sync.install(
-                sources_v2,
-                "git-finalizer",
-                install_root,
-                allow_dirty_source=False,
-                activate_production=True,
-                agents_root=agents_root,
-                bin_dir=bin_dir,
-                hooks_dir=hooks_dir,
+        def init_bare(name: str) -> Path:
+            remote = opa_dir / f"{name}.git"
+            subprocess.run(
+                ["git", "init", "--quiet", "--bare", "--initial-branch=main", str(remote)],
+                env=_clean_env(),
+                check=True,
             )
-        self.assertEqual(act["status"], "INSTALLED")
-        self.assertFalse((bin_dir / "legacy_sidecar.py").exists())
-        self.assertFalse((support_dir / "tool_skill_sync.py").exists())
-        for name in ("git-finalize", "tool-skill-sync", "tool-temp-dir"):
-            self.assertTrue((bin_dir / name).is_symlink(), f"active console script deleted: {name}")
-            ver = subprocess.run([str(bin_dir / name), "--version"], capture_output=True, text=True, check=False)
-            self.assertEqual(ver.returncode, 0, msg=ver.stderr)
-            self.assertIn(GF_VERSION, ver.stdout)
+            return remote
+
+        # 1. resume-initial-publish
+        r1 = _init_repo(opa_dir / "c1", branch="main", with_base_commit=True)
+        rem1 = init_bare("rem1")
+        _git(r1, "remote", "add", "origin", str(rem1))
+        h1 = _git(r1, "rev-parse", "HEAD")
+        deny1 = self._run_finalizer(
+            "--summary", "--resume-initial-publish", h1, "--remote", "origin",
+            "--repo", str(r1), "--opa-policy", str(rego),
+            extra_env=opa_env("deny"),
+        )
+        self.assertNotEqual(deny1.returncode, 0)
+        self.assertEqual(json.loads(deny1.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+        self.assertEqual(_git(rem1, "for-each-ref"), "")
+        ok1 = self._run_finalizer(
+            "--summary", "--resume-initial-publish", h1, "--remote", "origin",
+            "--repo", str(r1), "--opa-policy", str(rego),
+            extra_env=opa_env("allow"),
+        )
+        self.assertEqual(ok1.returncode, 0, msg=ok1.stdout or ok1.stderr)
+        self.assertEqual(json.loads(ok1.stdout)["mode_result"]["policy"]["decision"], "allow")
+
+        # 2. resume-publish (plus .agents/delivery-policy.toml forbid_paths check)
+        (r1 / "next.txt").write_text("next\n", encoding="utf-8")
+        _git(r1, "add", "--", "next.txt")
+        _git(r1, "commit", "-m", "second")
+        h2 = _git(r1, "rev-parse", "HEAD")
+        deny2 = self._run_finalizer(
+            "--summary", "--resume-publish", h2, "--repo", str(r1),
+            "--opa-policy", str(rego), "--opa-query", "data.git_finalizer.delivery.deny",
+            extra_env=opa_env("deny"),
+        )
+        self.assertNotEqual(deny2.returncode, 0)
+        self.assertEqual(json.loads(deny2.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+        self.assertEqual(_git(rem1, "rev-parse", "refs/heads/main"), h1)
+        ok2 = self._run_finalizer(
+            "--summary", "--resume-publish", h2, "--repo", str(r1),
+            "--opa-policy", str(rego),
+            extra_env=opa_env("allow"),
+        )
+        self.assertEqual(ok2.returncode, 0, msg=ok2.stdout or ok2.stderr)
+        self.assertEqual(json.loads(ok2.stdout)["mode_result"]["policy"]["decision"], "allow")
+
+        # 3. publish-existing-branch
+        _git(r1, "checkout", "-b", "feat/opa")
+        (r1 / "feat.txt").write_text("feat\n", encoding="utf-8")
+        _git(r1, "add", "--", "feat.txt")
+        _git(r1, "commit", "-m", "feat")
+        h3 = _git(r1, "rev-parse", "HEAD")
+        deny3 = self._run_finalizer(
+            "--summary", "--publish-existing-branch", h3, "--remote", "origin",
+            "--remote-branch", "feat/opa", "--repo", str(r1), "--opa-policy", str(rego),
+            extra_env=opa_env("deny"),
+        )
+        self.assertNotEqual(deny3.returncode, 0)
+        self.assertEqual(json.loads(deny3.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+        ok3 = self._run_finalizer(
+            "--summary", "--publish-existing-branch", h3, "--remote", "origin",
+            "--remote-branch", "feat/opa", "--repo", str(r1), "--opa-policy", str(rego),
+            extra_env=opa_env("allow"),
+        )
+        self.assertEqual(ok3.returncode, 0, msg=ok3.stdout or ok3.stderr)
+        self.assertEqual(json.loads(ok3.stdout)["mode_result"]["policy"]["decision"], "allow")
+
+        # 4. publish-existing-history
+        r4 = _init_repo(opa_dir / "c4", branch="main", with_base_commit=True)
+        (r4 / "h.txt").write_text("history\n", encoding="utf-8")
+        _git(r4, "add", "--", "h.txt")
+        _git(r4, "commit", "-m", "history 2")
+        rem4 = init_bare("rem4")
+        _git(r4, "remote", "add", "origin", str(rem4))
+        h4 = _git(r4, "rev-parse", "HEAD")
+        deny4 = self._run_finalizer(
+            "--summary", "--publish-existing-history", h4, "--remote", "origin",
+            "--remote-branch", "main", "--repo", str(r4), "--opa-policy", str(rego),
+            extra_env=opa_env("deny"),
+        )
+        self.assertNotEqual(deny4.returncode, 0)
+        self.assertEqual(json.loads(deny4.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+        self.assertEqual(_git(rem4, "for-each-ref"), "")
+        ok4 = self._run_finalizer(
+            "--summary", "--publish-existing-history", h4, "--remote", "origin",
+            "--remote-branch", "main", "--repo", str(r4), "--opa-policy", str(rego),
+            extra_env=opa_env("allow"),
+        )
+        self.assertEqual(ok4.returncode, 0, msg=ok4.stdout or ok4.stderr)
+        self.assertEqual(json.loads(ok4.stdout)["mode_result"]["policy"]["decision"], "allow")
+
+        # 5. resume-existing-history-publish
+        r5 = _init_repo(opa_dir / "c5", branch="main", with_base_commit=True)
+        rem5 = init_bare("rem5")
+        _git(r5, "remote", "add", "origin", str(rem5))
+        h5 = _git(r5, "rev-parse", "HEAD")
+        deny5 = self._run_finalizer(
+            "--summary", "--resume-existing-history-publish", h5, "--remote", "origin",
+            "--remote-branch", "main", "--repo", str(r5), "--opa-policy", str(rego),
+            extra_env=opa_env("deny"),
+        )
+        self.assertNotEqual(deny5.returncode, 0)
+        self.assertEqual(json.loads(deny5.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+        self.assertEqual(_git(rem5, "for-each-ref"), "")
+        ok5 = self._run_finalizer(
+            "--summary", "--resume-existing-history-publish", h5, "--remote", "origin",
+            "--remote-branch", "main", "--repo", str(r5), "--opa-policy", str(rego),
+            extra_env=opa_env("allow"),
+        )
+        self.assertEqual(ok5.returncode, 0, msg=ok5.stdout or ok5.stderr)
+        self.assertEqual(json.loads(ok5.stdout)["mode_result"]["policy"]["decision"], "allow")
+
+        # 6. sync-published-branch (non-aligned dry-run, real push, and already-aligned)
+        rem_mirror = init_bare("rem_mirror")
+        _git(r1, "checkout", "main")
+        _git(r1, "remote", "add", "mirror", str(rem_mirror))
+        _git(r1, "push", "mirror", f"{h1}:refs/heads/main")
+        deny6_dry = self._run_finalizer(
+            "--summary", "--sync-published-branch", h2, "--source-remote", "origin",
+            "--remote", "mirror", "--remote-branch", "main", "--expected-target-oid", h1,
+            "--dry-run", "--repo", str(r1), "--opa-policy", str(rego),
+            extra_env=opa_env("deny"),
+        )
+        self.assertNotEqual(deny6_dry.returncode, 0)
+        self.assertEqual(json.loads(deny6_dry.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+        deny6 = self._run_finalizer(
+            "--summary", "--sync-published-branch", h2, "--source-remote", "origin",
+            "--remote", "mirror", "--remote-branch", "main", "--expected-target-oid", h1,
+            "--repo", str(r1), "--opa-policy", str(rego),
+            extra_env=opa_env("deny"),
+        )
+        self.assertNotEqual(deny6.returncode, 0)
+        self.assertEqual(json.loads(deny6.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+        self.assertEqual(_git(rem_mirror, "rev-parse", "refs/heads/main"), h1)
+        ok6 = self._run_finalizer(
+            "--summary", "--sync-published-branch", h2, "--source-remote", "origin",
+            "--remote", "mirror", "--remote-branch", "main", "--expected-target-oid", h1,
+            "--repo", str(r1), "--opa-policy", str(rego),
+            extra_env=opa_env("allow"),
+        )
+        self.assertEqual(ok6.returncode, 0, msg=ok6.stdout or ok6.stderr)
+        self.assertEqual(json.loads(ok6.stdout)["mode_result"]["policy"]["decision"], "allow")
+        # Already-aligned sync still enforces OPA (never fail-open).
+        deny6_aligned = self._run_finalizer(
+            "--summary", "--sync-published-branch", h2, "--source-remote", "origin",
+            "--remote", "mirror", "--remote-branch", "main", "--expected-target-oid", h2,
+            "--repo", str(r1), "--opa-policy", str(rego),
+            extra_env=opa_env("deny"),
+        )
+        self.assertNotEqual(deny6_aligned.returncode, 0)
+        self.assertEqual(json.loads(deny6_aligned.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+
+        # Verify OPA received structured action & changed_paths for all 6 modes.
+        recorded_actions = {
+            json.loads(line)["action"]
+            for line in input_log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        }
+        self.assertTrue(
+            {
+                "resume-initial-publish",
+                "resume-publish",
+                "publish-existing-branch",
+                "publish-existing-history",
+                "resume-existing-history-publish",
+                "sync-published-branch",
+            }.issubset(recorded_actions),
+            recorded_actions,
+        )
+
+        # 7. Non-contracted retirement modes explicitly reject --opa-policy/--opa-query.
+        retire_opa = self._run_finalizer(
+            "--summary", "--retire-remote-branch", "feat/opa", "--remote", "origin",
+            "--integrated-into", "main", "--expected-remote-oid", h3,
+            "--repo", str(r1), "--opa-policy", str(rego),
+        )
+        self.assertNotEqual(retire_opa.returncode, 0)
+        self.assertEqual(json.loads(retire_opa.stdout)["error_code"], ErrorCode.CLI_INVALID_ARGS)
+
+        # 8. Declarative .agents/delivery-policy.toml forbid_paths & extra_protected_branches
+        #    are also enforced on existing-commit publication modes.
+        pol_repo = _init_repo(opa_dir / "pol", branch="release/v2", with_base_commit=True)
+        (pol_repo / ".agents").mkdir()
+        (pol_repo / ".agents/delivery-policy.toml").write_text(
+            'schema_version = 1\nextra_protected_branches = ["release/*"]\nforbid_paths = ["*.forbidden"]\n',
+            encoding="utf-8",
+        )
+        _git(pol_repo, "add", "--", ".agents/delivery-policy.toml")
+        _git(pol_repo, "commit", "-m", "add policy")
+        pol_rem = init_bare("pol_rem")
+        _git(pol_repo, "remote", "add", "origin", str(pol_rem))
+        pol_head = _git(pol_repo, "rev-parse", "HEAD")
+        res_prot = self._run_finalizer(
+            "--summary", "--publish-existing-history", pol_head, "--remote", "origin",
+            "--remote-branch", "release/v2", "--repo", str(pol_repo),
+        )
+        self.assertNotEqual(res_prot.returncode, 0)
+        self.assertEqual(json.loads(res_prot.stdout)["error_code"], ErrorCode.BRANCH_PROTECTED)
+
+        _git(pol_repo, "checkout", "-b", "feat/forbid")
+        (pol_repo / "bad.forbidden").write_text("nope\n", encoding="utf-8")
+        _git(pol_repo, "add", "--", "bad.forbidden")
+        _git(pol_repo, "commit", "-m", "add forbidden file")
+        forbid_head = _git(pol_repo, "rev-parse", "HEAD")
+        res_forb = self._run_finalizer(
+            "--summary", "--publish-existing-branch", forbid_head, "--remote", "origin",
+            "--remote-branch", "feat/forbid", "--repo", str(pol_repo),
+        )
+        self.assertNotEqual(res_forb.returncode, 0)
+        self.assertEqual(json.loads(res_forb.stdout)["error_code"], ErrorCode.POLICY_DENIED)
+
+    def test_snapshot_verify_exact_path_redaction_rejects_forgery(self) -> None:
+        repo = _init_repo(self.root / "snap_redact", with_base_commit=False)
+        repo_resolved = repo.resolve()
+        raw_text = (
+            "#!/usr/bin/env python3\n"
+            f'REPO_FILE = "{repo_resolved}/src/mod.py"\n'
+            'TOOL = "/opt/custom/bin/tool"\n'
+            'CONFIG_PATH = "/etc/app/db.secrets.yaml"\n'
+        )
+        file_bytes = raw_text.encode("utf-8")
+        (repo / "script.py").write_bytes(file_bytes)
+
+        expected_redacted = snapshot_verify._redact_snapshot_paths(raw_text, repo_resolved)
+        self.assertIn("<ABS_PATH:env:", expected_redacted)
+        self.assertIn("<ABS_PATH:tool:", expected_redacted)
+        self.assertIn("<ABS_PATH:path:", expected_redacted)
+        self.assertIn('REPO_FILE = "src/mod.py"', expected_redacted)
+
+        file_sha = hashlib.sha256(file_bytes).hexdigest()
+        ws = hashlib.sha256()
+        ws.update(
+            b"script.py\0"
+            + str(len(file_bytes)).encode("ascii")
+            + b"\0"
+            + file_sha.encode("ascii")
+            + b"\0"
+            + b"0\n"
+        )
+        snap_id = "d" * 64
+        bin_dir = self.root / "sr_redact_bin"
+        bin_dir.mkdir()
+        sr_bin = bin_dir / "snapshot-runner"
+        sr_bin.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env python3",
+                    "import json, os, sys",
+                    "from pathlib import Path",
+                    "args = sys.argv[1:]",
+                    "snap_id = args[1]",
+                    "fields_order = ['status_short', 'staged_diff', 'unstaged_diff', 'file_context', 'baseline_kind', 'baseline_oid', 'initial_publication']",
+                    "data_dict = {",
+                    "  'status_short': '?? script.py\\n',",
+                    "  'staged_diff': '',",
+                    "  'unstaged_diff': '',",
+                    "  'file_context': [{'path': 'script.py', 'content': os.environ['CTX_CONTENT']}],",
+                    "  'baseline_kind': 'empty_tree',",
+                    "  'baseline_oid': '4b825dc642cb6eb9a060e54bf8d69288fbee4904',",
+                    "  'initial_publication': {",
+                    "    'schema_version': 1, 'mode': 'unborn', 'complete': True, 'sensitive_scan': 'complete',",
+                    "    'changed_file_count': 1, 'covered_file_count': 1, 'content_file_count': 1, 'generated_file_count': 0,",
+                    "    'workspace_sha256': os.environ['WS_SHA'],",
+                    "    'files': [{'path': 'script.py', 'bytes': int(os.environ['F_BYTES']), 'sha256': os.environ['F_SHA'], 'executable': False, 'coverage': 'content'}],",
+                    "    'generated_trees': [],",
+                    "  },",
+                    "}",
+                    "if '--fields' in args:",
+                    "    sel = {'kind': 'fields', 'values': args[args.index('--fields') + 1].split(',')}",
+                    "    ev = {'fields': data_dict}",
+                    "else:",
+                    "    sel = {'kind': 'index'}",
+                    "    ev = {'fields': [{'field': f} for f in [*fields_order, 'current_branch', 'head']]}",
+                    "print(json.dumps({",
+                    "  'evidence_schema_version': 1, 'command': 'diff-audit', 'snapshot_id': snap_id,",
+                    "  'repository': Path(os.environ['TARGET_REPO']).name, 'status': 'complete',",
+                    "  'truncated': False, 'evidence_gap': False, 'found': True, 'runner_version': '2.7.1',",
+                    "  'selector': sel, 'evidence': ev,",
+                    "}))",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        sr_bin.chmod(0o700)
+
+        base_env = {
+            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+            "TARGET_REPO": str(repo),
+            "WS_SHA": ws.hexdigest(),
+            "F_BYTES": str(len(file_bytes)),
+            "F_SHA": file_sha,
+        }
+
+        # Legitimate deterministic path redaction passes.
+        with mock.patch.dict(os.environ, {**base_env, "CTX_CONTENT": expected_redacted}):
+            snapshot_verify.verify_snapshot_evidence(snap_id, repo, "worktree", ["script.py"])
+
+        # Any tampering or forged <ABS_PATH:...> marker MUST be rejected.
+        for label, bad_ctx in (
+            ("injected_fake_marker", "totally_tampered()\n# <ABS_PATH:fake:000000000000>\n"),
+            ("tampered_code_with_real_marker", expected_redacted + "print('injected')\n"),
+            ("wrong_digest", expected_redacted.replace("<ABS_PATH:tool:", "<ABS_PATH:tool:deadbeef0000:")),
+            ("wrong_basename", expected_redacted.replace("<ABS_PATH:tool:", "<ABS_PATH:other:")),
+        ):
+            with (
+                self.subTest(case=label),
+                mock.patch.dict(os.environ, {**base_env, "CTX_CONTENT": bad_ctx}),
+                self.assertRaises(FinalizerError) as ctx,
+            ):
+                snapshot_verify.verify_snapshot_evidence(snap_id, repo, "worktree", ["script.py"])
+            self.assertEqual(ctx.exception.code, ErrorCode.SNAPSHOT_EVIDENCE_REJECTED)
 
 
 if __name__ == "__main__":
