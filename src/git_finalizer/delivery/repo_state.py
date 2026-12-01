@@ -291,7 +291,13 @@ def resolve_configured_upstream(repo: Path, branch: str) -> tuple[str, str]:
         )
     target_branch = merges[0].removeprefix("refs/heads/")
 
-    # Fail closed on conflicting pushRemote / pushDefault configuration.
+    validate_push_remote(repo, branch, remote)
+    validate_remote_endpoints(repo, remote)
+    return remote, target_branch
+
+
+def validate_push_remote(repo: Path, branch: str, remote: str) -> None:
+    """Reject ambiguous or conflicting push routing for a configured remote."""
     branch_push_remote: str | None = None
     bpr_res = run_git(repo, "config", "--null", "--get-all", f"branch.{branch}.pushRemote")
     if bpr_res.returncode not in (0, 1):
@@ -337,9 +343,6 @@ def resolve_configured_upstream(repo: Path, branch: str) -> tuple[str, str]:
             f"实际 push remote 与 upstream remote 不一致 ({effective_push_remote} != {remote})",
             final_phase="preflight",
         )
-
-    validate_remote_endpoints(repo, remote)
-    return remote, target_branch
 
 
 def resolve_upstream_for_resume(repo: Path, branch: str) -> tuple[str, str]:

@@ -379,6 +379,7 @@ def _build_mode_result(state: SummaryState) -> dict[str, Any]:
         resume_interface = {
             "initial_root": "resume-initial-publish",
             "existing_commits": "resume-publish",
+            "feature_post_verify_only": "resume-publish",
             "existing_history_first": "resume-existing-history-publish",
         }.get(state.resume_publish_kind or "")
         mr = {

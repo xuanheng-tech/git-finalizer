@@ -325,6 +325,9 @@
     {
       "flags": [
         "--resume-publish",
+        "--post-verify-only",
+        "--remote",
+        "--remote-branch",
         "--repo",
         "--summary",
         "--diagnostics",
@@ -344,8 +347,9 @@
       "preconditions": [
         "clean_attached_branch",
         "full_expected_head_oid",
-        "configured_upstream",
-        "ahead_at_least_one_and_not_behind",
+        "normal_resume_requires_configured_upstream_and_ahead_at_least_one_not_behind",
+        "post_verify_only_requires_exact_live_and_local_oid_on_same_named_unprotected_feature_and_configured_remote",
+        "post_verify_only_updates_only_exact_local_tracking_and_never_pushes",
         "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception",
         "controller_linkage_and_exact_scope_with_source_review",
         "exact_reviewed_head_blob_in_every_unpublished_revision"

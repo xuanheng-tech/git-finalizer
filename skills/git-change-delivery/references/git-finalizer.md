@@ -15,6 +15,7 @@ whitespace、ahead/behind、push 后核验）由工具自己执行；调用方�
 | 本地 commit，不 push | `--mode commit-only --repo R --message M -- files` |
 | 已有可解析 upstream，commit 并 push | `--repo R --message M -- files`（默认模式） |
 | 已 commit、本分支无 upstream、远端同名分支不存在 | `--publish-existing-branch <HEAD OID> --remote X --remote-branch <同名> --repo R` |
+| 同名 feature 在远端已指向精确 HEAD，上次 post-verify 未完成 | `--resume-publish <HEAD OID> --post-verify-only --remote X --remote-branch <同名> --repo R`，仅修复本地跟踪，不执行 push |
 | 已 commit、有 upstream、上次 push 失败或不确定 | `--resume-publish <HEAD OID> --repo R` |
 | Controller 已签发 publication lease 的 integration candidate | `--publish-integration-candidate <OID> --repo <candidate> --lease-id L --run-id U`，成功后把 `record_id` 交给 `lease-complete` |
 | 把一个 remote 上已发布的分支同步到另一个 remote | `--sync-published-branch <OID> --source-remote A --remote B --remote-branch <分支> --expected-target-oid <B 当前 OID> --repo R` |

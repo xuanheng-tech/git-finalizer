@@ -183,6 +183,7 @@ scanner guards are unchanged; see [the diagnostics contract](docs/agent-contract
 | Commit and publish (default) | no `--mode` | yes, non-force |
 | First publication of an unborn repository into an empty remote | `--initial-publish` | yes |
 | First publication of a new branch while creating the commit | `--initial-branch-publish` | yes |
+| Verify an already-published feature tip and repair its local tracking | `--resume-publish <oid> --post-verify-only --remote <name> --remote-branch <current-feature>` | read only |
 | Publish existing commits on a branch with upstream | `--resume-publish <oid>` | yes |
 | First publication of an existing clean branch | `--publish-existing-branch <oid>` | yes |
 | Publish existing history into a verified-empty repository | `--publish-existing-history <oid>` | yes |

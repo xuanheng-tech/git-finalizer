@@ -3,7 +3,7 @@
     "owner": "git-finalizer",
     "path": "skills/git-change-delivery/SKILL.md"
   },
-  "canonical_skill_sha256": "846e9fc974b14ccddf6ee8f91913237fd18dcb5804ebfd69ef350b01c9710e75",
+  "canonical_skill_sha256": "f1d986b82d7734a5f36c9c2789ee3fcb31cd86009a2d5764f28acec5307a04f0",
   "compatibility_skill": {
     "name": "three-tool-git-workflow",
     "path": "skills/three-tool-git-workflow/SKILL.md",
@@ -22,7 +22,7 @@
       "git-finalize"
     ]
   },
-  "public_cli_contract_sha256": "3937c41021ba3f21ca026e982f355eb9d9ed402e2cff772dc8e6334331169c69",
+  "public_cli_contract_sha256": "9f8d1b0d2fdfe5d21550476a39e064962102f55dbd93998db1e65e56c4e68be0",
   "schema_version": 2,
   "skill_contract_version": 2,
   "tool_commit": "@release",

@@ -79,6 +79,7 @@ BOOLEAN_FLAGS = frozenset(
         "--version",
         "-V",
         "--dry-run",
+        "--post-verify-only",
         "--summary",
         "--diagnostics",
         "--initial-publish",
@@ -103,6 +104,7 @@ class ParsedCLI:
     repo: str | None = None
     message: str | None = None
     remote: str | None = None
+    post_verify_only: bool = False
     remote_branch: str | None = None
     source_remote: str | None = None
     expected_target_oid: str | None = None
@@ -231,6 +233,7 @@ Usage:
   git-finalize --publish-existing-branch <oid> --remote <remote> --remote-branch <branch> --repo <repo> [--fixture-exceptions <file>] [--allow-large-binary <path>] [--reviewed-sensitive-source <file>]
   git-finalize --publish-existing-history <oid> --remote <remote> --remote-branch <branch> --repo <repo> [--fixture-exceptions <file>] [--allow-large-binary <path>]
   git-finalize --resume-publish <oid> --repo <repo> [--fixture-exceptions <file>] [--reviewed-sensitive-source <file>]
+  git-finalize --resume-publish <oid> --post-verify-only --remote <remote> --remote-branch <branch> --repo <repo>
   git-finalize --resume-initial-publish <oid> --remote <remote> --repo <repo> [--allow-test-fixture <path>]
   git-finalize --resume-existing-history-publish <oid> --remote <remote> --remote-branch <branch> --repo <repo>
   git-finalize --sync-published-branch <oid> --source-remote <src> --remote <dst> --remote-branch <branch> --expected-target-oid <oid> --repo <repo>
@@ -326,6 +329,8 @@ def parse_cli(argv: list[str]) -> ParsedCLI:
                 parsed.summary = True
             elif flag == "--diagnostics":
                 parsed.diagnostics = True
+            elif flag == "--post-verify-only":
+                parsed.post_verify_only = True
             elif flag == "--dry-run":
                 parsed.dry_run = True
             elif flag == "--initial-publish":
@@ -521,6 +526,10 @@ def parse_cli(argv: list[str]) -> ParsedCLI:
         )
         return parsed
 
+    if parsed.post_verify_only and exclusive_actions != ["resume-publish"]:
+        parsed.parse_error = "--post-verify-only requires --resume-publish"
+        return parsed
+
     if "repo-plan" in exclusive_actions or "repo-ensure" in exclusive_actions:
         if len(exclusive_actions) > 1 or explicit_mode_flag:
             parsed.parse_error = "--repo-plan/--repo-ensure 不能与其他动作选项混用"
@@ -688,8 +697,17 @@ def parse_cli(argv: list[str]) -> ParsedCLI:
             )
             return parsed
 
+    if parsed.post_verify_only:
+        if parsed.action != "resume-publish" or not parsed.remote or not parsed.remote_branch:
+            parsed.parse_error = "--post-verify-only requires --resume-publish, --remote and --remote-branch"
+            return parsed
+        if (parsed.paths or parsed.fixture_exceptions or parsed.allow_large_binary or parsed.allow_test_fixtures
+                or parsed.reviewed_sensitive_source or parsed.scanners or parsed.sarif_cmd):
+            parsed.parse_error = "--post-verify-only does not accept content scans, exceptions or paths"
+            return parsed
+
     if parsed.action == "resume-publish":
-        if parsed.remote is not None:
+        if parsed.remote is not None and not parsed.post_verify_only:
             _set_cli_error(
                 parsed,
                 "--resume-publish 不接受 --remote",

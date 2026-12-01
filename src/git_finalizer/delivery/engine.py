@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+import os
 from pathlib import Path
+import shutil
+import stat
 import subprocess
 from typing import Any
 
@@ -71,6 +76,7 @@ def _evaluate_delivery_opa(
         input_document={
             "mode": cli.mode,
             "action": cli.action,
+            **({"post_verify_only": True} if cli.post_verify_only else {}),
             "branch": branch,
             "target_branch": target_branch,
             "remote": remote,
@@ -1596,6 +1602,136 @@ def _run_publish_existing_branch_or_history(cli: ParsedCLI, summary: SummaryStat
     return 0, summary
 
 
+@contextmanager
+def _feature_config_lock(info: repo_state.RepoInfo) -> Iterator[Path]:
+    # Compete for the same lock used by "git config --local" and "git branch -u".
+    config = info.common_dir / "config"
+    lock = config.with_name("config.lock")
+    try:
+        if not stat.S_ISREG(config.lstat().st_mode):
+            raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "local config must be a regular non-symlink file")
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError as exc:
+        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "cannot acquire Git's local config lock") from exc
+    committed = False
+    try:
+        with os.fdopen(fd, "wb") as dest:
+            source_fd = os.open(config, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(source_fd, "rb") as source:
+                original = os.fstat(source_fd)
+                if not stat.S_ISREG(original.st_mode):
+                    raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "local config changed file type")
+                shutil.copyfileobj(source, dest)
+        yield lock
+        if not os.path.samestat(original, config.lstat()):
+            raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "local config was replaced during recovery")
+        os.chmod(lock, stat.S_IMODE(original.st_mode))
+        os.replace(lock, config)
+        committed = True
+    except OSError as exc:
+        raise FinalizerError(
+            ErrorCode.POST_VERIFY_FAILED, "could not atomically update the local branch binding",
+            status="failed", final_phase="post_verify",
+        ) from exc
+    finally:
+        # If committed, the lock path was consumed by rename. Do not unlink a
+        # successor writer's lock, which it could acquire immediately afterward.
+        if not committed:
+            lock.unlink()
+
+
+def _recover_feature_tracking(
+    cli: ParsedCLI, summary: SummaryState, info: repo_state.RepoInfo,
+    policy: policy_mod.DeliveryPolicy, baseline: dict[str, Any],
+) -> None:
+    """Reconcile one already-published feature ref without fetching or pushing."""
+    repo, branch, expected = info.repo, info.branch, info.head_oid
+    assert branch is not None and expected is not None
+    if cli.remote_branch != branch:
+        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "recovery requires the exact current feature branch")
+    if repo_state.is_protected_branch(branch, policy):
+        raise FinalizerError(ErrorCode.BRANCH_PROTECTED, f"post-verify recovery refuses protected branch: {branch}")
+    remote = validate_remote_name(cli.remote or "")
+    endpoint = repo_state.validate_remote_endpoints(repo, remote)
+    branch_ref = f"refs/heads/{branch}"
+    tracking = f"refs/remotes/{remote}/{branch}"
+
+    def check_binding() -> str:
+        state, _, error = _classify_branch_upstream(repo, branch, remote, branch_ref)
+        if state == "conflicting":
+            raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, error or "conflicting upstream")
+        # With no binding yet, ask Git where the real fetch refspec would map it.
+        config = ()
+        if state == "none":
+            config = ("-c", f"branch.{branch}.remote={remote}", "-c", f"branch.{branch}.merge={branch_ref}")
+        mapped = run_git(repo, *config, "for-each-ref", "--format=%(upstream)", branch_ref)
+        if mapped.returncode or mapped.stdout.decode().strip() != tracking:
+            raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "fetch refspec does not map to the exact tracking ref")
+        if run_git(repo, "symbolic-ref", "-q", tracking).returncode != 1:
+            raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "tracking ref must be an ordinary direct ref")
+        repo_state.validate_push_remote(repo, branch, remote)
+        if repo_state.validate_remote_endpoints(repo, remote) != endpoint:
+            raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "configured remote endpoint changed during recovery")
+        return state
+
+    state = check_binding()
+    prior = _show_ref_hash(repo, tracking, label="feature tracking")
+    if prior not in (None, expected) and run_git(repo, "merge-base", "--is-ancestor", prior, expected).returncode:
+        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "tracking ref is not an ancestor of the expected feature tip")
+    policy_mod.enforce_declarative_policy(
+        policy, branch=branch, requested_paths=[], trailers=[], active_scanners=[],
+        mutating_commit=False, enforce_scanners=False,
+    )
+    summary.resume_publish_kind = "feature_post_verify_only"
+    summary.recovery_start = state
+    summary.upstream = f"{remote}/{branch}"
+    summary.push_target = f"{remote}:{branch_ref}"
+    summary.final_phase = "remote_preflight"
+    refs, _ = _ls_remote_refs(repo, remote, branch_ref)
+    if refs != {branch_ref: expected}:
+        raise FinalizerError(ErrorCode.REMOTE_DIVERGED, "live feature ref does not equal expected HEAD", final_phase="remote_preflight")
+    summary.policy_verdict = _evaluate_delivery_opa(cli, branch=branch, target_branch=branch, remote=remote, head_oid=expected)
+    _assert_local_state_unchanged(repo, baseline, phase="remote_preflight")
+    summary.final_phase = "post_verify"
+    # A concurrent Git client can change this branch's config between the
+    # read and branch -u. Hold Git's own config lock through check and commit.
+    with _feature_config_lock(info) if state == "none" else nullcontext(None) as staged_config:
+        current = check_binding()
+        if current == "none":
+            if staged_config is None:
+                raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "branch binding was removed during recovery")
+            for key, value in (("remote", remote), ("merge", branch_ref)):
+                result = run_git(
+                    repo, "config", "--file", str(staged_config), "--no-includes", "--add",
+                    f"branch.{branch}.{key}", value,
+                )
+                if result.returncode:
+                    raise FinalizerError(
+                        ErrorCode.POST_VERIFY_FAILED, "could not stage the verified feature binding",
+                        status="failed", final_phase="post_verify",
+                    )
+
+        if prior != expected:
+            written = run_git(repo, "update-ref", "--no-deref", tracking, expected, prior or "0" * len(expected))
+            if written.returncode:
+                raise FinalizerError(
+                    ErrorCode.POST_VERIFY_FAILED, "exact tracking ref compare-and-swap failed",
+                    status="failed", final_phase="post_verify",
+                )
+    refs, _ = _ls_remote_refs(repo, remote, branch_ref)
+    if refs != {branch_ref: expected}:
+        raise FinalizerError(
+            ErrorCode.POST_VERIFY_FAILED, "live feature ref changed during tracking recovery",
+            status="failed", final_phase="post_verify",
+        )
+    if check_binding() != "exact_resolved" or _show_ref_hash(repo, tracking, label="verified feature tracking") != expected:
+        raise FinalizerError(
+            ErrorCode.POST_VERIFY_FAILED, "feature endpoint, upstream or tracking identity changed",
+            status="failed", final_phase="post_verify",
+        )
+    _assert_local_state_unchanged(repo, baseline, phase="post_verify")
+
+
 def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tuple[int, SummaryState]:
     is_initial = cli.action == "resume-initial-publish"
     summary.mode = "resume"
@@ -1625,7 +1761,11 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
     baseline = _snapshot_local_state(repo)
     branch_ref = f"refs/heads/{info.branch}"
 
-    if is_initial:
+    if cli.post_verify_only:
+        summary.push_branch_refspec_only = None
+        summary.push_follow_tags_requested = None
+        _recover_feature_tracking(cli, summary, info, policy, baseline)
+    elif is_initial:
         remote = validate_remote_name(cli.remote or "")
         remote_url = repo_state.validate_remote_endpoints(repo, remote)
         policy_mod.enforce_declarative_policy(
@@ -1941,7 +2081,9 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
     summary.status = "success"
     summary.exit_code = 0
     summary.next_action = "none"
-    if not cli.summary and is_initial:
+    if cli.post_verify_only:
+        _emit(f"Verified existing remote {summary.upstream} at {expected_oid}; push not executed.", quiet=cli.summary)
+    elif not cli.summary and is_initial:
         for line in (
             "\n== Resume initial publish ==",
             f"repo: {repo}",

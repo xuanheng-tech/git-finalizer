@@ -148,7 +148,7 @@ git-finalize \
   --repo /home/user/projects/example
 ```
 
-`--resume-publish` 严格从当前 branch 的唯一 configured upstream 推导 push 目标，不接受
+普通 `--resume-publish` 严格从当前 branch 的唯一 configured upstream 推导 push 目标，不接受
 `--remote`、message 或其他 mode。只有使用 `--reviewed-sensitive-source` 时，才接受 `--` 后
 的精确复核 scope，并要求完整 Controller linkage；HEAD 复核身份和每个历史 blob 都会
 重新核对。它要求 ahead 至少为 1、behind 为 0，并对待发布
@@ -157,6 +157,13 @@ ignored 文件、大二进制及异常对象检查；随后仅执行显式 branc
 `--no-follow-tags` push。post-verify 要求远端目标等于原 HEAD、ahead/behind 为 `0/0`、工作区与
 index 仍 clean，并确认 HEAD、本地 branch、tags 和 Git 配置均未改变。旧的
 `--resume-initial-publish` 继续只处理单 root commit 和 initial-publish 的空远端恢复状态。
+
+当 feature push 已到达远端而 post-verify 未完成，可执行
+`git-finalize --resume-publish <完整 HEAD OID> --post-verify-only --remote origin --remote-branch <当前分支> --repo R --summary`。
+工具通过已配置远端的同名 ref 两次核对 HEAD，只允许修复该分支的本地 tracking 引用及 upstream 配置。
+缺失的 tracking 可创建，过期祖先可快进，冲突的路由和分叉的 tracking 会拒绝。
+重复执行仍验证远端，回执 `publish_kind=feature_post_verify_only`、`push.executed=false`、`push.result=not_run`。
+此回执证明本次核实的远端状态。原发布或验证失败回执须继续保留。
 
 Worktree Controller schema v2 已为 validated integration candidate 签发 publication lease 时，
 使用独立的精确发布入口；remote、target ref、expected main OID、candidate OID、holder/run 与
