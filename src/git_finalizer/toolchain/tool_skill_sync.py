@@ -63,7 +63,9 @@ def _standalone_source_only_check(argv: Sequence[str]) -> int | None:
     parser.add_argument("command", nargs="?")
     parser.add_argument("--source-only", action="store_true")
     parser.add_argument("tool", nargs="?")
-    args, unknown = parser.parse_known_args(list(argv))
+    # Interleaved positionals (`check --source-only git-finalizer`) parse correctly before
+    # Python 3.12.7 only with the intermixed parser.
+    args, unknown = parser.parse_known_intermixed_args(list(argv))
     if unknown or args.command != "check" or not args.source_only or args.tool != "git-finalizer":
         return None
     repo = Path(__file__).resolve().parents[3]

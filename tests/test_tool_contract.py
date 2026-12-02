@@ -64,6 +64,12 @@ class ToolContractTests(unittest.TestCase):
                 ):
                     retirement_plan.verify_capabilities(ROOT)
 
+    def test_standalone_source_only_check_accepts_interleaved_arguments(self) -> None:
+        argv = ["--source-repo", f"git-finalizer={ROOT}", "check", "--source-only", "git-finalizer"]
+        with mock.patch.object(sync, "load_agent_toolchain_module", return_value=None), \
+                mock.patch("sys.stdout"):
+            self.assertEqual(sync.main(argv), 0)
+
     def test_readme_declares_the_current_cli_contract_version(self) -> None:
         contract = json.loads((ROOT / "tool_cli_contract.json").read_text(encoding="utf-8"))
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

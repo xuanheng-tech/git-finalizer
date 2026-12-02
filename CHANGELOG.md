@@ -22,6 +22,8 @@ section is invented for it.
   `resume.argv`. Empty-repository recovery includes `--require-sole-remote-ref`.
 - Root and existing-history resume now repair an already-published target without another push.
   The public CLI contract advances to version 11.
+- The standalone `tool-skill-sync check --source-only git-finalizer` fallback parses interleaved
+  arguments on Python releases before 3.12.7, so hosted CI without agent-toolchain passes.
 
 ## 2.0.2 - 2026-11-26
 
