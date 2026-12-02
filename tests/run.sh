@@ -1867,8 +1867,10 @@ test_initial_other_ref_post_push_race() {
     head=$(git -C "$test_repo" rev-parse HEAD)
     assert_file_contains "$output" 'ref 集合不是唯一目标 branch' \
         'post-push verification missed an extra remote ref'
-    assert_file_contains "$output" '--resume-initial-publish' \
-        'post-push ref failure omitted future resume command'
+    assert_file_contains "$output" '--post-verify-only' \
+        'post-push ref failure omitted zero-push recovery'
+    assert_file_contains "$output" '--require-sole-remote-ref' \
+        'bootstrap recovery omitted the remote-shape check'
     assert_root_commit "$test_repo"
     assert_equal "$head" "$(remote_main "$test_remote")" \
         'target branch was not published before post-push ref failure'

@@ -71,6 +71,7 @@ Git Finalizer（GF）核心只依赖 Git 与 `PATH` 中的 Python 3.12+（零运
   本文件列出源码出现的全部字面量：`none`、`resolve_blocker_and_retry`、`inspect_failure`、
   `inspect_failure_with_local_commit_retained`、`inspect_local_root_commit`、`inspect_existing_branch_publish_failure`、
   `inspect_initial_branch_publish_failure`、`resume_initial_publish`、`resume_existing_history_publish`、
+  `run_publish_command_directly`、`resume_publish_post_verify_only`、
   `retry_same_resume`、`inspect_remote_state_then_rerun_same_retirement`、`rerun_without_summary_for_diagnostics`、
   `run_without_dry_run_after_review`、`publish_install_verify_then_run_without_dry_run`。
   governance/authority 阻断固定使用 `resolve_blocker_and_retry`；人工诊断文本只在 `reason`
