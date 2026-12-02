@@ -585,9 +585,18 @@ test_resume_recovers_uncertain_push() {
         "$hook" "$test_repo" >"$hook"
     chmod 700 "$hook"
 
-    expect_success "$output" resume_command
-    assert_file_contains "$output" 'Resume up-to-date push' \
-        'uncertain push did not enter bounded state-B closure'
+    expect_success "$output" env GIT_TRACE2_EVENT="$case_dir/trace.jsonl" \
+        "$finalizer" --resume-initial-publish "$expected_head" --remote origin --repo "$test_repo"
+    python3 -B - "$case_dir/trace.jsonl" <<'PYTEST'
+import json
+from pathlib import Path
+import sys
+
+starts = (json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines())
+pushes = [e["argv"] for e in starts if e["event"] == "start" and "push" in e["argv"]]
+# The pre-push hook delivers the ref once itself and then rejects the outer push.
+assert len(pushes) == 2 and sum("--no-verify" in args for args in pushes) == 1, pushes
+PYTEST
     assert_one_root_commit "$test_repo"
     assert_equal "$expected_head" "$(git -C "$test_repo" rev-parse '@{upstream}')" \
         'uncertain push recovery did not establish upstream'

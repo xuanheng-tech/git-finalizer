@@ -375,7 +375,7 @@ test_push_failure_reports_retained_state() {
     assert_file_contains "$output" 'initial branch push 失败或结果无法确认' \
         'push-failure diagnostic is missing'
     assert_file_contains "$output" '本地提交' 'retained commit was not reported'
-    assert_file_contains "$output" '当前 upstream: origin/main' \
+    assert_file_contains "$output" '当前 upstream: (none)' \
         'actual upstream was not reported'
     assert_equal "$base" "$(git -C "$test_repo" rev-parse 'HEAD^')" \
         'retained commit has the wrong parent'

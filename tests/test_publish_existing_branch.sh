@@ -194,8 +194,8 @@ test_push_is_non_force_branch_only() {
     push_line=$(grep -E '(^| )push( |$)' "$probe")
     [[ "$push_line" == *'--no-follow-tags'* ]] ||
         fail_assertion 'push did not disable follow-tags'
-    [[ "$push_line" == *'--set-upstream'* ]] ||
-        fail_assertion 'push did not set upstream'
+    [[ "$push_line" != *'--set-upstream'* ]] ||
+        fail_assertion 'push attempted to write upstream'
     [[ "$push_line" == *"HEAD:refs/heads/$feature_branch"* ]] ||
         fail_assertion 'push did not use the exact branch refspec'
     [[ "$push_line" != *'--force'* && "$push_line" != *'+HEAD'* ]] ||
@@ -300,7 +300,7 @@ test_configured_upstream_is_rejected() {
 
     expect_failure "$output" publish_existing "$output" env
 
-    assert_file_contains "$output" '只接受尚未配置 upstream' \
+    assert_file_contains "$output" 'upstream 配置与 selected remote/branch 冲突' \
         'configured-upstream diagnostic is missing'
     if remote_target_exists; then
         fail_assertion 'configured-upstream preflight created the remote branch'
@@ -323,11 +323,16 @@ test_push_failure_is_fail_closed() {
     assert_file_contains "$output" 'push 失败或结果无法确认' \
         'push-failure diagnostic is missing'
     assert_unchanged_local_history "$head_before" "$count_before"
-    assert_equal '' "$(git -C "$test_repo" config --get "branch.$feature_branch.remote" || true)" \
-        'failed push configured upstream'
+    assert_equal 'origin' "$(git -C "$test_repo" config --get-all "branch.$feature_branch.remote")" \
+        'rejected push lost the prewritten upstream remote'
+    assert_equal "refs/heads/$feature_branch" "$(git -C "$test_repo" config --get-all "branch.$feature_branch.merge")" \
+        'rejected push lost the prewritten upstream branch'
     if remote_target_exists; then
         fail_assertion 'rejected push created the remote branch'
     fi
+    rm -- "$test_remote/hooks/pre-receive"
+    expect_success "$output" publish_existing "$output" env
+    assert_published "$head_before" "$(remote_oid refs/heads/main)"
 }
 
 test_post_verify_failure_is_fail_closed() {
@@ -414,14 +419,14 @@ run_case() {
 
 run_case 'clean existing branch publishes without a new commit' \
     test_success_reuses_head_and_sets_upstream
-run_case 'first push is branch-only non-force and sets upstream' \
+run_case 'first push uses only a non-force branch refspec' \
     test_push_is_non_force_branch_only
 run_case 'dirty worktree is rejected' test_dirty_worktree_is_rejected
 run_case 'staged index is rejected' test_staged_index_is_rejected
 run_case 'detached HEAD is rejected' test_detached_head_is_rejected
 run_case 'protected branch is rejected' test_protected_branch_is_rejected
 run_case 'existing remote target is rejected' test_existing_remote_target_is_rejected
-run_case 'configured upstream is rejected' test_configured_upstream_is_rejected
+run_case 'conflicting upstream is rejected' test_configured_upstream_is_rejected
 run_case 'push failure remains fail closed' test_push_failure_is_fail_closed
 run_case 'post-verify failure remains fail closed' test_post_verify_failure_is_fail_closed
 run_case 'summary proves reused HEAD and remote verification' \

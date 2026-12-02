@@ -153,6 +153,17 @@ class FeaturePostVerifyTests(unittest.TestCase):
         self.assertNotEqual(self.call()["status"], "success")
         self.assertEqual(self.git("for-each-ref", self.tracking), "")
 
+    def test_refuses_divergent_live_tip_without_writing_local_tracking(self) -> None:
+        self.git("switch", "-qc", "sibling", self.base)
+        self.git("commit", "-q", "--allow-empty", "-m", "divergent")
+        sibling = self.git("rev-parse", "HEAD")
+        self.git("push", "-q", "origin", "sibling")
+        self.git("update-ref", self.target, sibling, cwd=self.remote)
+        self.git("switch", "-q", self.branch)
+        self.assertEqual(self.call()["error_code"], "REMOTE_DIVERGED")
+        self.assertEqual(self.git("for-each-ref", self.tracking), "")
+        self.assertEqual(self.git("rev-parse", self.target, cwd=self.remote), sibling)
+
     def test_rejects_conflicts_before_any_mutation(self) -> None:
         self.git("config", f"branch.{self.branch}.pushRemote", "elsewhere")
         self.assertNotEqual(self.call()["status"], "success")

@@ -368,7 +368,7 @@ test_push_is_branch_only_non_force_and_no_extra_commit() {
     push_line=$(grep -E '(^| )push( |$)' "$probe")
     [[ "$push_line" == *'--no-follow-tags'* ]] ||
         fail_assertion 'push did not disable follow-tags'
-    [[ "$push_line" == *'--set-upstream'* ]] || fail_assertion 'push did not set upstream'
+    [[ "$push_line" != *'--set-upstream'* ]] || fail_assertion 'push attempted to write upstream'
     [[ "$push_line" == *'HEAD:refs/heads/main'* ]] ||
         fail_assertion 'push did not use the exact branch refspec'
     [[ "$push_line" != *'--force'* && "$push_line" != *'+HEAD'* ]] ||
