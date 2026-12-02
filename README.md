@@ -9,9 +9,9 @@ decide on your behalf. It performs one Git write you explicitly authorized and r
 happened in machine-readable JSON. Authorization comes from the caller: an existing task grant can
 cover consecutive deliveries within its stated scope; passing tests does not create a new grant.
 
-Current source version: **2.0.2**.
+Current source version: **2.1.0**.
 
-当前版本：`2.0.2`
+当前版本：`2.1.0`
 
 This is the source version. Source delivery and local installation do not imply a GitHub tag,
 release or downloadable asset.
@@ -158,7 +158,7 @@ Publish commits that already exist locally, without creating one:
 git-finalize --resume-publish <full-head-oid> --repo /absolute/path/to/repo
 ```
 
-First publication of a committed feature branch that has no upstream and no remote counterpart:
+First push of a clean, committed feature branch whose same-named remote branch is absent:
 
 ```bash
 git-finalize --publish-existing-branch <full-head-oid> --remote origin \
@@ -183,18 +183,25 @@ scanner guards are unchanged; see [the diagnostics contract](docs/agent-contract
 | Commit and publish (default) | no `--mode` | yes, non-force |
 | First publication of an unborn repository into an empty remote | `--initial-publish` | yes |
 | First publication of a new branch while creating the commit | `--initial-branch-publish` | yes |
-| Verify an already-published feature tip and repair its local tracking | `--resume-publish <oid> --post-verify-only --remote <name> --remote-branch <current-feature>` | read only |
+| Verify an already-published tip and repair its local tracking | `--resume-publish <oid> --post-verify-only --remote <name> --remote-branch <current-branch>` | reads only |
+| Recover a root publication into an empty or already aligned remote | `--resume-initial-publish <oid> --remote <name>` | pushes only if empty |
 | Publish existing commits on a branch with upstream | `--resume-publish <oid>` | yes |
 | First publication of an existing clean branch | `--publish-existing-branch <oid>` | yes |
 | Publish existing history into a verified-empty repository | `--publish-existing-history <oid>` | yes |
-| Recover an interrupted existing-history publication | `--resume-existing-history-publish <oid>` | yes |
+| Recover an interrupted existing-history publication | `--resume-existing-history-publish <oid>` | pushes only if empty |
 | Retire an integrated branch ref (local / remote), compare-and-set | `--retire-local-branch`, `--retire-remote-branch` | remote variant yes |
 | Plan or create one empty Gitea repository | `--repo-plan`, `--repo-ensure` | repository API only, never commit/push |
+
+First publication writes the branch’s upstream under Git’s local config lock before staging or
+committing files and before pushing. A rejected push leaves the exact binding ready for retry.
+If remote verification fails after a successful push, run the command in `resume.argv`.
+For an empty-repository publication it includes `--require-sole-remote-ref` to verify that the
+target is still the only remote ref.
 
 The complete per-mode preconditions, guarantees and recovery rules are in
 [docs/cli-guide.zh.md](docs/cli-guide.zh.md) (中文) and in
 [`tool_cli_contract.json`](tool_cli_contract.json), which is the machine-readable public CLI
-contract (`contract_version` 10).
+contract (`contract_version` 11).
 
 ## Agent and automation usage
 

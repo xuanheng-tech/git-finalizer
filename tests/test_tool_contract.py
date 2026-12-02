@@ -43,6 +43,7 @@ RELEASED_CANONICAL_LINEAGE = (
     ("v1.9.9", "010cb09faf50921149b5d22b26093d9445d15461e8d3f10b7faff35259cd8e45"),
     ("v2.0.0", "d1525f9aeb9dcdda18fc9a5e8914ba3ba7c7ed26d9ec5463ca1359b428940bf1"),
     ("v2.0.1", "9e4790e58bd9677e06d9b5e95ff2d071874e744baf243d245fbabbc88b5ba9eb"),
+    ("v2.0.2", "846e9fc974b14ccddf6ee8f91913237fd18dcb5804ebfd69ef350b01c9710e75"),
 )
 
 
@@ -79,7 +80,7 @@ class ToolContractTests(unittest.TestCase):
         pyproject_version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
         self.assertEqual(contract["schema_version"], 1)
         self.assertEqual(manifest["schema_version"], 2)
-        self.assertEqual(contract["contract_version"], 10)
+        self.assertEqual(contract["contract_version"], 11)
         self.assertEqual(contract["tool_name"], "git-finalizer")
         self.assertEqual(contract["tool_version"], manifest["tool_version"])
         self.assertEqual(contract["tool_version"], pyproject_version)

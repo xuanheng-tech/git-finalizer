@@ -134,6 +134,8 @@ Closed enumeration:
 | `inspect_local_root_commit` | a root commit exists locally; publication did not |
 | `inspect_existing_branch_publish_failure` | first branch publication failed; inspect remote state before retrying |
 | `inspect_initial_branch_publish_failure` | initial-branch publication failed; inspect before retrying |
+| `run_publish_command_directly` | Run Finalizer directly with writable local Git config. A first publication stopped here has `push.executed=false`. |
+| `resume_publish_post_verify_only` | Execute `resume.argv` as a single command to verify the exact published tip and repair local tracking. Preserve the original failure receipt. |
 | `resume_initial_publish` | re-enter the initial-publication resume interface with the reported OID |
 | `resume_existing_history_publish` | re-enter the existing-history resume interface |
 | `retry_same_resume` | the same resume call is safe to repeat |
@@ -149,7 +151,7 @@ Closed enumeration:
 | `not_run` | no push was attempted |
 | `not_needed_already_aligned` | both live branch OIDs were already exact; no second push |
 | `skipped_by_dry_run` | sync preflight passed; no push attempted |
-| `succeeded` | push returned success and live verification confirmed it |
+| `succeeded` | the push completed or its receipt was confirmed from the remote. Check `status` and `mode_result.post_verify` for the verification outcome. |
 | `confirmed_after_uncertain` | the push outcome was initially uncertain and was then confirmed from the remote |
 | `uncertain` | the push could not be confirmed; **do not** treat the commit as published, and do not force-push a "fix" |
 | `skipped_by_verify_only` | mode never touches the remote |

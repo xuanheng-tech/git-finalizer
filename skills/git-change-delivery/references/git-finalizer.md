@@ -14,7 +14,7 @@ whitespace、ahead/behind、push 后核验）由工具自己执行；调用方�
 | 只验证，不写 | `--mode verify-only --repo R -- files` |
 | 本地 commit，不 push | `--mode commit-only --repo R --message M -- files` |
 | 已有可解析 upstream，commit 并 push | `--repo R --message M -- files`（默认模式） |
-| 已 commit、本分支无 upstream、远端同名分支不存在 | `--publish-existing-branch <HEAD OID> --remote X --remote-branch <同名> --repo R` |
+| 已 commit、远端同名分支不存在、upstream 为空或已精确预写 | `--publish-existing-branch <HEAD OID> --remote X --remote-branch <同名> --repo R` |
 | 同名 feature 在远端已指向精确 HEAD，上次 post-verify 未完成 | `--resume-publish <HEAD OID> --post-verify-only --remote X --remote-branch <同名> --repo R`，仅修复本地跟踪，不执行 push |
 | 已 commit、有 upstream、上次 push 失败或不确定 | `--resume-publish <HEAD OID> --repo R` |
 | Controller 已签发 publication lease 的 integration candidate | `--publish-integration-candidate <OID> --repo <candidate> --lease-id L --run-id U`，成功后把 `record_id` 交给 `lease-complete` |
@@ -43,6 +43,9 @@ retirement 的 `--dry-run` 会做完整 live preflight，成功为 `RETIREMENT_P
   采用 `diagnostics.cli_hint.suggested_command`；whitespace 拒绝时按 `diagnostics.whitespace.violations`
   列出的精确 `path:line:reason` 一次性修完；retirement plan 漂移/过期时直接执行
   `diagnostics.retirement.replan_command` 重新生成计划。
+- `run_publish_command_directly` 表示共享 Git config 无法写入。按 Skill 的单条直接命令规则重试。
+- `resume_publish_post_verify_only` 给出 `resume.argv`。以独立命令执行该数组，保留原失败回执。
+  空仓库首发的恢复载荷包含 `--require-sole-remote-ref`，会复查整个远端只有目标 ref。
 - commit 已创建但 push 失败：保留该 commit，用 resume 入口和报告的 OID 继续，不要 recommit。
 - push 结果不确定：先用 `git ls-remote` 读远端事实，再决定 resume 还是已完成。
 

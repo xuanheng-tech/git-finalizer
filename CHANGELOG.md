@@ -13,6 +13,16 @@ section is invented for it.
 
 ## Unreleased
 
+## 2.1.0 - 2026-12-02
+
+- First publication writes both upstream keys under Git’s config lock before staging, commit or
+  push. Read-only config returns `UPSTREAM_CONFIG_UNWRITABLE`. A retry accepts the exact binding.
+- Added `--resume-publish <oid> --post-verify-only --remote <name> --remote-branch <branch>`
+  for local tracking repair after publication. A failed post-push check returns executable
+  `resume.argv`. Empty-repository recovery includes `--require-sole-remote-ref`.
+- Root and existing-history resume now repair an already-published target without another push.
+  The public CLI contract advances to version 11.
+
 ## 2.0.2 - 2026-11-26
 
 - Fixed: enforced `--opa-policy` / `--opa-query` and declarative `.agents/delivery-policy.toml`

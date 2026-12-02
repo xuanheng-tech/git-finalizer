@@ -20,6 +20,10 @@ description: "用于仓库文件变更的测试与 evidence 范围选择、Snaps
 选定的仓库开始，不创建或移除 worktree。`toolchain_compatibility.json` 绑定各工具的 public
 contract version。
 
+Git Finalizer、Worktree Controller 和 Snapshot Runner 一律各自作为单条直接命令运行。
+通过各工具的 `--repo` 或 `--path` 指定检出，勿包进 worktree-session、管道、重定向、
+`env` 或 `bash -c`。
+
 1. 按需直接读取适用规则与目标文件（`rg`/`git status`/定点读文件）；历史只读工具 Context Loader 已冻结，不再作为常规前置步骤（遗留说明见 [references/context-loader.md](references/context-loader.md)）。
 2. 在工具之外实施最小变更，运行从定向到必要程度的真实检查。工具输出不替代测试。
 3. 需要审查证据时用 Snapshot Runner，默认 `--summary`，摘要不足再读 artifact，见
@@ -54,7 +58,8 @@ merge/main integration、force push、history rewrite、tag/release、branch 删
 | unborn 仓库只建 root commit | `--initial-commit-only --message <msg> -- <files>` |
 | commit + push + 远端核验（有 upstream） | 默认模式 `--message <msg> -- <files>` |
 | 发布已有 local commits（有 upstream） | `--resume-publish <full-head-oid>` |
-| clean feature branch 首次发布（无 upstream、远端无同名） | `--publish-existing-branch <oid> --remote <r> --remote-branch <b>` |
+| 已提交且干净的 feature 首次推送（远端无同名分支） | `--publish-existing-branch <oid> --remote <r> --remote-branch <b>` |
+| push 成功但后验失败 | 直接执行回执 `resume.argv` 中的 `--resume-publish <oid> --post-verify-only --remote <r> --remote-branch <b>`，只修复本地 tracking |
 | 已有历史推向全空 repository | `--publish-existing-history <oid> --remote <r> --remote-branch <b>`；中断用 `--resume-existing-history-publish` |
 | 同步两个远端的同名已发布分支 | `--sync-published-branch <oid> --source-remote <r> --remote <r> --remote-branch <b> --expected-target-oid <oid>` |
 | Controller 已签发 publication lease 的 integration candidate | `--publish-integration-candidate <oid> --repo <candidate> --lease-id <id> --run-id <run>` |

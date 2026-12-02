@@ -85,7 +85,14 @@ worktree 的候选 diff 非空、ignored 文件不会进入候选范围且 white
 fast-forward 条件。
 `--dry-run` 与 verify-only 不兼容：verify-only 本身即为严格只读验证，失败使用非零退出码。
 
-首次发布模式只接受 unborn 分支和完全空的远端，并创建首个非空 root commit：
+所有首次创建远端分支的模式都会先持有 Git 的共享 `config.lock`，将
+`branch.<分支>.remote` 和 `branch.<分支>.merge` 原子写入本地配置，再执行 push。
+需要创建 commit 的模式在暂存前完成此步骤。配置只读时，回执返回
+`UPSTREAM_CONFIG_UNWRITABLE`、`next_action=run_publish_command_directly` 和
+`push.executed=false`。将 Finalizer 作为单条直接命令运行，避免 worktree-session、管道、
+重定向、`env` 和 `bash -c`。push 遭拒后可重用已经写入的精确 upstream。
+
+`--initial-publish` 只接受 unborn 分支和完全空的远端，并创建首个非空 root commit：
 
 ```bash
 git-finalize \
@@ -111,8 +118,8 @@ git-finalize \
 
 该模式要求当前 symbolic local branch 与 `--remote-branch` 完全一致，拒绝
 `main`、`master`、`trunk` 和 `production`，并在暂存前确认显式远端目标不存在。当前 upstream
-可以缺失或错误指向其他分支；它不参与 push 目标选择，成功的显式
-`HEAD:refs/heads/<remote-branch>` push 会通过 `--set-upstream` 将其替换为正确目标。commit 前后
+可以缺失或错误指向其他分支。该模式在 commit 前将本地 upstream 设为显式目标，
+推送使用 `HEAD:refs/heads/<remote-branch>`。commit 前后
 均复查目标仍不存在；post-verify 要求远端目标与 HEAD 一致、upstream 精确对齐、ahead/behind
 为 `0/0`、index 为空、显式路径干净，并确认所有远端非目标 refs（包括 main 与 tags）和本地
 tags 均未变化。
@@ -160,9 +167,13 @@ index 仍 clean，并确认 HEAD、本地 branch、tags 和 Git 配置均未改�
 
 当 feature push 已到达远端而 post-verify 未完成，可执行
 `git-finalize --resume-publish <完整 HEAD OID> --post-verify-only --remote origin --remote-branch <当前分支> --repo R --summary`。
+推送成功但后验失败的回执会给出 `next_action=resume_publish_post_verify_only`。
+直接执行 `resume.argv` 中的参数。空仓库首发的载荷还包含 `--require-sole-remote-ref`，
+要求远端只有目标 ref，允许核验初始化使用的 main 等分支。普通 feature 恢复拒绝受保护分支。
 工具通过已配置远端的同名 ref 两次核对 HEAD，只允许修复该分支的本地 tracking 引用及 upstream 配置。
 缺失的 tracking 可创建，过期祖先可快进，冲突的路由和分叉的 tracking 会拒绝。
-重复执行仍验证远端，回执 `publish_kind=feature_post_verify_only`、`push.executed=false`、`push.result=not_run`。
+重复执行仍验证远端。回执按核验范围记录 `publish_kind=feature_post_verify_only` 或
+`bootstrap_post_verify_only`，并返回 `push.executed=false`、`push.result=not_run`。
 此回执证明本次核实的远端状态。原发布或验证失败回执须继续保留。
 
 Worktree Controller schema v2 已为 validated integration candidate 签发 publication lease 时，
@@ -189,7 +200,7 @@ local checked-out branch。若中断后 remote 已精确等于 candidate，则�
 Finalizer receipt 交回 Controller 后，由 Controller 持久化 publication receipt、释放 lease 并
 执行 guarded cleanup/release。
 
-若已有 clean attached feature branch 和既有 committed HEAD，但尚未配置 upstream，且同名远端
+若已有 clean attached feature branch 和既有 committed HEAD，且同名远端
 branch 不存在，使用显式首次发布入口；该入口不创建 commit：
 
 ```bash
@@ -201,9 +212,8 @@ git-finalize \
 ```
 
 该模式要求本地 branch 与 `--remote-branch` 完全一致，拒绝受保护分支、dirty/staged 状态、
-detached HEAD、任何既有 upstream 及已存在的远端目标。Finalizer fetch 后对 captured remote
-heads 尚不可达的 commits 执行既有 commit-range 安全检查，再以 non-force、`--no-follow-tags`、
-`--set-upstream` 的精确 branch refspec 首次发布。post-verify 要求 HEAD 和 commit history 不变、
+detached HEAD、冲突的 upstream 及已存在的远端目标。Finalizer fetch 后对 captured remote
+heads 尚不可达的 commits 执行既有 commit-range 安全检查，再以 non-force、`--no-follow-tags` 和精确 branch refspec 首次发布。post-verify 要求 HEAD 和 commit history 不变、
 远端 OID 与 HEAD 相同、upstream 精确、ahead/behind 为 `0/0` 且 index/worktree clean。
 
 本地 repository 已有一个或多个 commit，且调用方获得创建授权、通过 host client 核验目标
@@ -222,7 +232,7 @@ git-finalize \
 该入口不创建 commit，允许受保护的初始 branch，但要求 attached、clean、本地 branch 与显式
 target 同名，并在 fetch 前后及 push gate 前验证整个 remote 没有任何用户 Git refs；已有 main、
 其他 branch、tag 或其他 ref 都会 fail closed，并应转回普通 existing-history publication 规则。
-push 仅使用 non-force、`--no-follow-tags`、`--set-upstream` 的精确 branch refspec，成功后验证
+push 使用 non-force、`--no-follow-tags` 和精确 branch refspec，成功后验证
 HEAD、history、index、worktree 不变，remote 只有目标 branch，且 local/upstream/remote 为 `0/0`。
 
 若 push 中断或结果不确定，保留工具报告的完整 OID，且只在 remote 仍为空或仅有完全相同的
@@ -397,7 +407,7 @@ The CLI retains explicit scope, sensitive-source review, worktree, commit and pu
 
 正常开发流程是先完成修改、测试和审查，再调用正常模式提交推送。首次发布仅适用于 unborn
 本地仓库和完全空远端；需要同时创建 commit 的已有历史功能分支首次发布使用 initial-branch
-模式，已有 clean committed HEAD 且无 upstream 时使用 publish-existing-branch；经显式授权的
+模式，已有 clean committed HEAD 且远端没有同名分支时使用 publish-existing-branch；经显式授权的
 bootstrap（Gitea 工具或已授权的其他 host client）的 verified-empty repository 接收既有历史时
 使用 publish-existing-history。恢复模式仅
 适用于干净状态且不会再次创建提交：root 恢复入口处理 initial-publish 的单 root commit，
@@ -407,7 +417,8 @@ attached branch 上创建本地提交，不接触远端；verify-only 在相同�
 候选范围，不修改 HEAD、index、worktree、refs、tags 或配置，也不接触远端。
 
 空远端经 `git clone` 创建的 unborn 分支可能已有精确匹配但尚不可解析的 tracking target；
-initial 与 root resume 接受该状态并由成功 push 自然完成 upstream。正常模式和通用 resume 仍要求
+initial 与 root resume 接受该配置。成功 push 后核验 tracking ref；远端已是预期 OID 时，
+root 和 existing-history 的恢复入口可直接补齐本地 tracking。正常模式和通用 resume 仍要求
 upstream commit 已可解析。Upstream target 配置与 resolved upstream commit 是不同事实。
 
 文件范围必须在 `--` 后逐项显式给出；脚本不会使用 `git add .` 或 `git add -A`。测试夹具豁免只能通过 `--allow-test-fixture <exact-path>` 精确指定。

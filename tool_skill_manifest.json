@@ -3,7 +3,7 @@
     "owner": "git-finalizer",
     "path": "skills/git-change-delivery/SKILL.md"
   },
-  "canonical_skill_sha256": "f1d986b82d7734a5f36c9c2789ee3fcb31cd86009a2d5764f28acec5307a04f0",
+  "canonical_skill_sha256": "349eee8999ceff130b345855337fb0d483c70704af157edd0fe6862c3c7c4432",
   "compatibility_skill": {
     "name": "three-tool-git-workflow",
     "path": "skills/three-tool-git-workflow/SKILL.md",
@@ -22,10 +22,10 @@
       "git-finalize"
     ]
   },
-  "public_cli_contract_sha256": "9f8d1b0d2fdfe5d21550476a39e064962102f55dbd93998db1e65e56c4e68be0",
+  "public_cli_contract_sha256": "d114974697b98d8293295b237f0eba5ccbd93df406a7df1eb748762dee892391",
   "schema_version": 2,
   "skill_contract_version": 2,
   "tool_commit": "@release",
   "tool_name": "git-finalizer",
-  "tool_version": "2.0.2"
+  "tool_version": "2.1.0"
 }

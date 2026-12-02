@@ -251,7 +251,8 @@
       "preconditions": [
         "attached_unborn_branch",
         "explicit_file_scope",
-        "empty_remote"
+        "empty_remote",
+        "writable_local_config_and_exact_upstream_before_commit_or_first_push"
       ],
       "result_statuses": [
         "success",
@@ -286,7 +287,8 @@
       "preconditions": [
         "attached_existing_unprotected_branch",
         "explicit_file_scope",
-        "remote_target_absent"
+        "remote_target_absent",
+        "writable_local_config_and_exact_upstream_before_commit_or_first_push"
       ],
       "result_statuses": [
         "success",
@@ -314,7 +316,8 @@
         "full_expected_head_oid",
         "empty_or_exact_remote_shape",
         "canonical_tests_regular_blobs_bound_to_expected_root_with_fixture_override",
-        "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception"
+        "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception",
+        "writable_local_config_and_exact_upstream_before_commit_or_first_push"
       ],
       "result_statuses": [
         "success",
@@ -326,6 +329,7 @@
       "flags": [
         "--resume-publish",
         "--post-verify-only",
+        "--require-sole-remote-ref",
         "--remote",
         "--remote-branch",
         "--repo",
@@ -349,6 +353,7 @@
         "full_expected_head_oid",
         "normal_resume_requires_configured_upstream_and_ahead_at_least_one_not_behind",
         "post_verify_only_requires_exact_live_and_local_oid_on_same_named_unprotected_feature_and_configured_remote",
+        "bootstrap_post_verify_only_requires_sole_remote_ref_at_expected_oid_and_same_named_branch",
         "post_verify_only_updates_only_exact_local_tracking_and_never_pushes",
         "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception",
         "controller_linkage_and_exact_scope_with_source_review",
@@ -416,10 +421,11 @@
       "preconditions": [
         "clean_attached_unprotected_branch",
         "full_expected_head_oid",
-        "no_configured_upstream",
+        "missing_or_exact_upstream",
         "remote_target_absent",
         "controller_linkage_required_with_reviewed_sensitive_source",
-        "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception"
+        "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception",
+        "writable_local_config_and_exact_upstream_before_commit_or_first_push"
       ],
       "result_statuses": [
         "success",
@@ -448,8 +454,9 @@
         "clean_attached_existing_history",
         "full_expected_head_oid",
         "verified_empty_entire_remote",
-        "missing_or_exact_unresolved_upstream",
-        "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception"
+        "missing_or_exact_upstream",
+        "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception",
+        "writable_local_config_and_exact_upstream_before_commit_or_first_push"
       ],
       "result_statuses": [
         "success",
@@ -477,7 +484,8 @@
         "full_expected_head_oid",
         "empty_or_exact_target_only_remote",
         "missing_or_exact_upstream",
-        "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception"
+        "exact_regular_head_blob_at_most_25_mib_with_large_binary_exception",
+        "writable_local_config_and_exact_upstream_before_commit_or_first_push"
       ],
       "result_statuses": [
         "success",
@@ -581,7 +589,7 @@
       ]
     }
   ],
-  "contract_version": 10,
+  "contract_version": 11,
   "exit_codes": {
     "0": "success or verification passed",
     "1": "blocked, failed verification, or Finalizer preflight refusal",
@@ -592,6 +600,7 @@
   "flags": {
     "entrypoint": "git-finalize",
     "error_code": "structured uppercase ErrorCode string included on every non-success summary or companion JSON verdict",
+    "first_publication_recovery": "UPSTREAM_CONFIG_UNWRITABLE before first push returns run_publish_command_directly. Post-verification failure after first push returns resume_publish_post_verify_only with executable resume.argv.",
     "integration_publication_progress": "blocked verdicts add schema-versioned progress with validated request identity, exact execution phase, mutation_attempted, push_returncode, independent remote observation and Controller completion; blocked never implies no remote write",
     "metadata": [
       "--version",
@@ -618,5 +627,5 @@
   ],
   "schema_version": 1,
   "tool_name": "git-finalizer",
-  "tool_version": "2.0.2"
+  "tool_version": "2.1.0"
 }
