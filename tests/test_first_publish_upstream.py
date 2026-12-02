@@ -18,7 +18,7 @@ class FirstPublishUpstreamTests(unittest.TestCase):
         self.repo = self.root / "local repo"
         self.remote = self.root / "remote.git"
         self.env = {
-            "PATH": f"{FINALIZER.parent}:{os.defpath}",
+            "PATH": os.defpath,
             "HOME": str(self.root),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -126,6 +126,7 @@ class FirstPublishUpstreamTests(unittest.TestCase):
         self.assertEqual(result["error_code"], "POST_VERIFY_FAILED", result)
         self.assertEqual(result["next_action"], "resume_publish_post_verify_only")
         argv = result["resume"]["argv"]
+        self.assertEqual(argv[0], str(FINALIZER))
         self.assertIn("--require-sole-remote-ref", argv)
         self.assertEqual(argv[argv.index("--resume-publish") + 1], self.git("rev-parse", "HEAD"))
         self.git("update-ref", "refs/tags/extra", "refs/heads/main", cwd=self.remote)

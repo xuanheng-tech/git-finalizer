@@ -123,12 +123,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             code, _summary = engine.run_delivery(cli, entrypoint=entrypoint, summary=summary)
             return code
     except FinalizerError as exc:
-        if (summary is not None and cli is not None and summary.final_phase == "post_verify"
-                and summary.push_executed and summary.push_result == "succeeded"
+        if (summary is not None and cli is not None and summary.push_executed and summary.push_result == "succeeded"
                 and cli.action in {"initial-publish", "initial-branch-publish", "publish-existing-branch",
                                    "publish-existing-history", "resume-initial-publish", "resume-existing-history-publish"}):
             assert cli.remote and summary.branch and summary.commit_sha
-            argv = ["git-finalize", "--resume-publish", summary.commit_sha, "--post-verify-only",
+            argv = [str(entrypoint.resolve()), "--resume-publish", summary.commit_sha, "--post-verify-only",
                     "--remote", cli.remote, "--remote-branch", summary.branch, "--repo", summary.repository, "--summary"]
             if cli.action in {"initial-publish", "resume-initial-publish", "publish-existing-history", "resume-existing-history-publish"}:
                 argv.append("--require-sole-remote-ref")

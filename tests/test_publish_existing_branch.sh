@@ -351,6 +351,8 @@ test_post_verify_failure_is_fail_closed() {
 
     assert_file_contains "$output" 'worktree 在 existing-branch publish 期间发生变化' \
         'post-verify failure diagnostic is missing'
+    assert_file_contains "$output" "--resume-publish $head_before --post-verify-only --remote origin --remote-branch $feature_branch" \
+        'post-verify failure omitted the exact feature recovery command'
     assert_unchanged_local_history "$head_before" "$count_before"
     assert_equal "$head_before" "$(remote_oid "refs/heads/$feature_branch")" \
         'post-verify failure did not preserve the observed remote result'
