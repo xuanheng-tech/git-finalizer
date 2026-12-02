@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import shlex
 import sys
 
 from git_finalizer import __version__
@@ -122,6 +123,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             code, _summary = engine.run_delivery(cli, entrypoint=entrypoint, summary=summary)
             return code
     except FinalizerError as exc:
+        if (summary is not None and cli is not None and summary.final_phase == "post_verify"
+                and summary.push_executed and summary.push_result == "succeeded"
+                and cli.action in {"initial-publish", "initial-branch-publish", "publish-existing-branch",
+                                   "publish-existing-history", "resume-initial-publish", "resume-existing-history-publish"}):
+            assert cli.remote and summary.branch and summary.commit_sha
+            argv = ["git-finalize", "--resume-publish", summary.commit_sha, "--post-verify-only",
+                    "--remote", cli.remote, "--remote-branch", summary.branch, "--repo", summary.repository, "--summary"]
+            if cli.action in {"initial-publish", "resume-initial-publish", "publish-existing-history", "resume-existing-history-publish"}:
+                argv.append("--require-sole-remote-ref")
+            if cli.opa_policy:
+                argv.extend(["--opa-policy", str(Path(cli.opa_policy).resolve()), "--opa-query", cli.opa_query])
+            exc.next_action = "resume_publish_post_verify_only"
+            exc.final_phase = "post_verify"
+            exc.status = "failed"
+            exc.resume = {"head_oid": summary.commit_sha, "remote": cli.remote}
+            summary.resume_argv = argv
+            summary.post_verify = "failed"
         if summary is not None and cli is not None and cli.summary:
             _emit_summary_json(_apply_error_to_summary(summary, exc).to_dict())
         elif want_summary or (cli is not None and cli.summary):
@@ -132,7 +150,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print(f"ERROR [{exc.code}]: {exc.message}", file=sys.stderr)
             _emit_human_diagnostics(exc.diagnostics)
-            if exc.commit_created and exc.commit_sha and cli is not None:
+            if summary is not None and summary.resume_argv:
+                print(shlex.join(summary.resume_argv), file=sys.stderr)
+            elif exc.commit_created and exc.commit_sha and cli is not None:
                 if cli.action == "initial-branch-publish":
                     from git_finalizer.git_io import run_git
 

@@ -69,6 +69,8 @@ ALLOWED_NEXT_ACTIONS = frozenset(
         "inspect_local_root_commit",
         "inspect_existing_branch_publish_failure",
         "inspect_initial_branch_publish_failure",
+        "resume_publish_post_verify_only",
+        "run_publish_command_directly",
         "resume_initial_publish",
         "resume_existing_history_publish",
         "retry_same_resume",
@@ -171,6 +173,7 @@ class SummaryState:
     resume_publish_kind: str | None = None
     recovery_start: str | None = None
     resume_required: bool = False
+    resume_argv: list[str] | None = None
     resume_oid: str | None = None
     resume_remote: str | None = None
     publish_ahead: int | None = None
@@ -276,6 +279,7 @@ class SummaryState:
             payload["resume"] = {
                 "head_oid": self.resume_oid,
                 "remote": self.resume_remote,
+                **({"argv": self.resume_argv} if self.resume_argv else {}),
             }
         if self.fixture_exceptions:
             payload["fixture_exceptions"] = list(self.fixture_exceptions)
@@ -380,6 +384,7 @@ def _build_mode_result(state: SummaryState) -> dict[str, Any]:
             "initial_root": "resume-initial-publish",
             "existing_commits": "resume-publish",
             "feature_post_verify_only": "resume-publish",
+            "bootstrap_post_verify_only": "resume-publish",
             "existing_history_first": "resume-existing-history-publish",
         }.get(state.resume_publish_kind or "")
         mr = {

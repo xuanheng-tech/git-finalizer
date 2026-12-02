@@ -80,6 +80,7 @@ BOOLEAN_FLAGS = frozenset(
         "-V",
         "--dry-run",
         "--post-verify-only",
+        "--require-sole-remote-ref",
         "--summary",
         "--diagnostics",
         "--initial-publish",
@@ -105,6 +106,7 @@ class ParsedCLI:
     message: str | None = None
     remote: str | None = None
     post_verify_only: bool = False
+    require_sole_remote_ref: bool = False
     remote_branch: str | None = None
     source_remote: str | None = None
     expected_target_oid: str | None = None
@@ -233,7 +235,7 @@ Usage:
   git-finalize --publish-existing-branch <oid> --remote <remote> --remote-branch <branch> --repo <repo> [--fixture-exceptions <file>] [--allow-large-binary <path>] [--reviewed-sensitive-source <file>]
   git-finalize --publish-existing-history <oid> --remote <remote> --remote-branch <branch> --repo <repo> [--fixture-exceptions <file>] [--allow-large-binary <path>]
   git-finalize --resume-publish <oid> --repo <repo> [--fixture-exceptions <file>] [--reviewed-sensitive-source <file>]
-  git-finalize --resume-publish <oid> --post-verify-only --remote <remote> --remote-branch <branch> --repo <repo>
+  git-finalize --resume-publish <oid> --post-verify-only --remote <remote> --remote-branch <branch> --repo <repo> [--require-sole-remote-ref]
   git-finalize --resume-initial-publish <oid> --remote <remote> --repo <repo> [--allow-test-fixture <path>]
   git-finalize --resume-existing-history-publish <oid> --remote <remote> --remote-branch <branch> --repo <repo>
   git-finalize --sync-published-branch <oid> --source-remote <src> --remote <dst> --remote-branch <branch> --expected-target-oid <oid> --repo <repo>
@@ -329,6 +331,8 @@ def parse_cli(argv: list[str]) -> ParsedCLI:
                 parsed.summary = True
             elif flag == "--diagnostics":
                 parsed.diagnostics = True
+            elif flag == "--require-sole-remote-ref":
+                parsed.require_sole_remote_ref = True
             elif flag == "--post-verify-only":
                 parsed.post_verify_only = True
             elif flag == "--dry-run":
@@ -524,6 +528,10 @@ def parse_cli(argv: list[str]) -> ParsedCLI:
             suggested_argv=["--summary", *argv],
             note="Add --summary alongside --diagnostics.",
         )
+        return parsed
+
+    if parsed.require_sole_remote_ref and not parsed.post_verify_only:
+        parsed.parse_error = "--require-sole-remote-ref requires --post-verify-only"
         return parsed
 
     if parsed.post_verify_only and exclusive_actions != ["resume-publish"]:

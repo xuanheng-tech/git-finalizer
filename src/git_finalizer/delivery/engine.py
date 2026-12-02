@@ -77,6 +77,7 @@ def _evaluate_delivery_opa(
             "mode": cli.mode,
             "action": cli.action,
             **({"post_verify_only": True} if cli.post_verify_only else {}),
+            **({"require_sole_remote_ref": True} if cli.require_sole_remote_ref else {}),
             "branch": branch,
             "target_branch": target_branch,
             "remote": remote,
@@ -183,9 +184,9 @@ def _show_ref_hash(repo: Path, ref: str, *, label: str) -> str | None:
     )
 
 
-def _git_config_get_all(repo: Path, key: str) -> list[str]:
+def _git_config_get_all(repo: Path, key: str, *options: str) -> list[str]:
     """Fail-closed `git config --null --get-all` wrapper (exit 1 -> empty, >=2 -> error)."""
-    res = run_git(repo, "config", "--null", "--get-all", key)
+    res = run_git(repo, "config", *options, "--null", "--get-all", key)
     if res.returncode == 1:
         return []
     if res.returncode != 0:
@@ -956,6 +957,10 @@ def _run_commit_delivery(
                 rng_out = validation.validate_commit_range(repo, info, range_commits, cli, policy, specs=specs, local_only=False)
                 summary.warnings.extend(rng_out.warnings)
 
+    if cli.action in {"initial-publish", "initial-branch-publish"}:
+        assert remote_name is not None
+        _prepare_first_upstream(info, remote_name, replace=cli.action == "initial-branch-publish")
+
     # 4. Stage validated paths onto real `.git/index` and assert exact write-tree equality (TOCTOU guard).
     summary.final_phase = "staging"
     retained = _retained_staged_deletions(repo, paths, is_unborn=info.is_unborn)
@@ -1183,6 +1188,7 @@ def _run_commit_delivery(
                 phase="post_commit_verify",
             )
         summary.remote_conclusion = "empty_remote_reverified"
+        _require_prepared_upstream(info, remote_name)
         summary.final_phase = "push"
         summary.push_executed = True
         summary.push_branch_refspec_only = True
@@ -1192,12 +1198,11 @@ def _run_commit_delivery(
             print(f"$ git ls-remote -- {remote_name}", flush=True)
             print("(verified empty)", flush=True)
             print("\n== Initial push ==", flush=True)
-            print(f"$ git push --no-follow-tags --set-upstream -- {remote_name} HEAD:{branch_ref}", flush=True)
+            print(f"$ git push --no-follow-tags -- {remote_name} HEAD:{branch_ref}", flush=True)
         push_res = _run_remote_push(
             repo,
             "push",
             "--no-follow-tags",
-            "--set-upstream",
             "--",
             remote_name,
             f"HEAD:{branch_ref}",
@@ -1251,6 +1256,7 @@ def _run_commit_delivery(
         if live_refs != remote_refs_before:
             raise _fail_created_commit(ErrorCode.REMOTE_DIVERGED, "commit 后远端 refs 发生变化，拒绝 initial-branch push")
         summary.remote_conclusion = "target_absent_reverified"
+        _require_prepared_upstream(info, remote_name)
         summary.final_phase = "push"
         summary.push_executed = True
         summary.push_branch_refspec_only = True
@@ -1259,7 +1265,6 @@ def _run_commit_delivery(
             repo,
             "push",
             "--no-follow-tags",
-            "--set-upstream",
             "--",
             remote_name,
             f"HEAD:{branch_ref}",
@@ -1287,7 +1292,7 @@ def _run_commit_delivery(
                 "\n== Commit ==",
                 f"commit hash: {commit_hash}",
                 "\n== Initial push ==",
-                f"$ git push --no-follow-tags --set-upstream -- {remote_name} HEAD:{branch_ref}",
+                f"$ git push --no-follow-tags -- {remote_name} HEAD:{branch_ref}",
                 "\n== Initial push 后验证 ==",
                 f"branch: {info.branch}",
                 f"remote: {remote_name}",
@@ -1411,12 +1416,8 @@ def _run_publish_existing_branch_or_history(cli: ParsedCLI, summary: SummaryStat
     branch_ref = f"refs/heads/{info.branch}"
 
     up_state, up_oid, up_err = _classify_branch_upstream(repo, info.branch, remote, branch_ref)
-    if not is_history and up_state != "none":
-        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "publish-existing-branch 只接受尚未配置 upstream 的本地 branch")
-    if is_history and not is_resume_history and up_state not in {"none", "exact_unresolved"}:
-        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "existing-history first publication 只接受无 upstream 或精确未解析 upstream")
-    if is_resume_history and (up_state == "conflicting" or (up_state == "exact_resolved" and up_oid != expected_oid)):
-        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, up_err or "existing-history resume upstream 与 expected target 不一致")
+    if up_state == "conflicting" or (is_resume_history and up_state == "exact_resolved" and up_oid != expected_oid):
+        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, up_err or "upstream 与 expected target 不一致")
 
     summary.branch = info.branch
     summary.upstream = f"{remote}/{info.branch}"
@@ -1519,39 +1520,43 @@ def _run_publish_existing_branch_or_history(cli: ParsedCLI, summary: SummaryStat
         else ("empty_or_expected_target_reverified" if is_resume_history else "empty_repository_reverified")
     )
 
-    summary.final_phase = "push"
-    summary.push_executed = True
-    summary.push_branch_refspec_only = True
-    summary.push_follow_tags_requested = False
-    push_res = _run_remote_push(repo, "push", "--no-follow-tags", "--set-upstream", "--", remote, f"HEAD:{branch_ref}")
-    if push_res.returncode != 0:
-        summary.push_result = "uncertain"
-        if is_history:
-            summary.resume_required = True
-            summary.resume_oid = expected_oid
-            summary.resume_remote = remote
+    if is_resume_history and refs_before:
+        _recover_published_tracking(cli, summary, info, policy, baseline)
+    else:
+        _prepare_first_upstream(info, remote)
+        summary.final_phase = "push"
+        summary.push_executed = True
+        summary.push_branch_refspec_only = True
+        summary.push_follow_tags_requested = False
+        push_res = _run_remote_push(repo, "push", "--no-follow-tags", "--", remote, f"HEAD:{branch_ref}")
+        if push_res.returncode != 0:
+            summary.push_result = "uncertain"
+            if is_history:
+                summary.resume_required = True
+                summary.resume_oid = expected_oid
+                summary.resume_remote = remote
+                raise FinalizerError(
+                    ErrorCode.PUSH_FAILED,
+                    "existing-history push 失败或结果无法确认",
+                    status="failed",
+                    final_phase="push",
+                    next_action="resume_existing_history_publish",
+                    push_executed=True,
+                    push_result="uncertain",
+                    resume={"head_oid": expected_oid, "remote": remote},
+                )
             raise FinalizerError(
                 ErrorCode.PUSH_FAILED,
-                "existing-history push 失败或结果无法确认",
+                "existing branch push 失败或结果无法确认",
                 status="failed",
                 final_phase="push",
-                next_action="resume_existing_history_publish",
+                next_action="inspect_existing_branch_publish_failure",
                 push_executed=True,
                 push_result="uncertain",
-                resume={"head_oid": expected_oid, "remote": remote},
             )
-        raise FinalizerError(
-            ErrorCode.PUSH_FAILED,
-            "existing branch push 失败或结果无法确认",
-            status="failed",
-            final_phase="push",
-            next_action="inspect_existing_branch_publish_failure",
-            push_executed=True,
-            push_result="uncertain",
-        )
-    summary.push_result = "succeeded"
-    summary.completed_through = "push"
-    summary.mode_state = "pushed"
+        summary.push_result = "succeeded"
+        summary.completed_through = "push"
+        summary.mode_state = "pushed"
 
     summary.final_phase = "post_verify"
     post_refs, _ = _ls_remote_refs(repo, remote)
@@ -1568,20 +1573,18 @@ def _run_publish_existing_branch_or_history(cli: ParsedCLI, summary: SummaryStat
             msg,
             status="failed",
             final_phase="post_verify",
-            next_action="resume_existing_history_publish" if is_history else "inspect_existing_branch_publish_failure",
-            push_executed=True,
-            push_result="succeeded",
+            push_executed=summary.push_executed,
+            push_result=summary.push_result,
         )
     up_state_after, up_oid_after, _ = _classify_branch_upstream(repo, info.branch, remote, branch_ref)
     if up_state_after != "exact_resolved" or up_oid_after != expected_oid:
-        raise FinalizerError(ErrorCode.POST_VERIFY_FAILED, "push 后 upstream 未对齐", status="failed", final_phase="post_verify", push_executed=True, push_result="succeeded")
+        raise FinalizerError(ErrorCode.POST_VERIFY_FAILED, "push 后 upstream 未对齐", status="failed", final_phase="post_verify", push_executed=summary.push_executed, push_result=summary.push_result)
     _assert_local_state_unchanged(
         repo,
         baseline,
         phase="post_verify",
-        next_action="resume_existing_history_publish" if is_history else "inspect_existing_branch_publish_failure",
-        push_executed=True,
-        push_result="succeeded",
+        push_executed=summary.push_executed,
+        push_result=summary.push_result,
         context_label="existing-history publish" if is_history else "existing-branch publish",
     )
 
@@ -1603,7 +1606,7 @@ def _run_publish_existing_branch_or_history(cli: ParsedCLI, summary: SummaryStat
 
 
 @contextmanager
-def _feature_config_lock(info: repo_state.RepoInfo) -> Iterator[Path]:
+def _upstream_config_lock(info: repo_state.RepoInfo) -> Iterator[Path]:
     # Compete for the same lock used by "git config --local" and "git branch -u".
     config = info.common_dir / "config"
     lock = config.with_name("config.lock")
@@ -1611,12 +1614,14 @@ def _feature_config_lock(info: repo_state.RepoInfo) -> Iterator[Path]:
         if not stat.S_ISREG(config.lstat().st_mode):
             raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "local config must be a regular non-symlink file")
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as exc:
+        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "Git local config is locked by another writer") from exc
     except OSError as exc:
-        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "cannot acquire Git's local config lock") from exc
+        raise _config_write_error("无法取得 Git config 锁") from exc
     committed = False
     try:
         with os.fdopen(fd, "wb") as dest:
-            source_fd = os.open(config, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            source_fd = os.open(config, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(source_fd, "rb") as source:
                 original = os.fstat(source_fd)
                 if not stat.S_ISREG(original.st_mode):
@@ -1629,10 +1634,7 @@ def _feature_config_lock(info: repo_state.RepoInfo) -> Iterator[Path]:
         os.replace(lock, config)
         committed = True
     except OSError as exc:
-        raise FinalizerError(
-            ErrorCode.POST_VERIFY_FAILED, "could not atomically update the local branch binding",
-            status="failed", final_phase="post_verify",
-        ) from exc
+        raise _config_write_error("无法原子写入 Git config") from exc
     finally:
         # If committed, the lock path was consumed by rename. Do not unlink a
         # successor writer's lock, which it could acquire immediately afterward.
@@ -1640,17 +1642,60 @@ def _feature_config_lock(info: repo_state.RepoInfo) -> Iterator[Path]:
             lock.unlink()
 
 
-def _recover_feature_tracking(
+def _config_write_error(detail: str) -> FinalizerError:
+    return FinalizerError(
+        ErrorCode.UPSTREAM_CONFIG_UNWRITABLE,
+        f"{detail}。请将发布命令作为单条命令直接运行，勿使用 worktree-session、管道、重定向、env 或 bash -c。",
+        next_action="run_publish_command_directly",
+    )
+
+
+def _stage_upstream(repo: Path, lock: Path, branch: str, remote: str, branch_ref: str) -> None:
+    for key, value in (("remote", remote), ("merge", branch_ref)):
+        result = run_git(repo, "config", "--file", str(lock), "--no-includes", "--replace-all",
+                         f"branch.{branch}.{key}", value)
+        if result.returncode:
+            raise _config_write_error("无法在 Git config 锁中写入 upstream")
+
+
+def _prepare_first_upstream(info: repo_state.RepoInfo, remote: str, *, replace: bool = False) -> None:
+    branch = info.branch
+    assert branch is not None
+    branch_ref = f"refs/heads/{branch}"
+    with _upstream_config_lock(info) as lock:
+        state, _, error = _classify_branch_upstream(info.repo, branch, remote, branch_ref)
+        if state == "conflicting" and not replace:
+            raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, error or "upstream 配置冲突")
+        if state != "none":
+            # A command-line or included binding cannot be replaced in this config file.
+            for name in ("remote", "merge"):
+                key = f"branch.{branch}.{name}"
+                if _git_config_get_all(info.repo, key) != _git_config_get_all(info.repo, key, "--file", str(lock), "--no-includes"):
+                    raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "upstream 配置来自共享 local config 之外")
+        if state in {"none", "conflicting"}:
+            _stage_upstream(info.repo, lock, branch, remote, branch_ref)
+    _require_prepared_upstream(info, remote)
+
+
+def _require_prepared_upstream(info: repo_state.RepoInfo, remote: str) -> None:
+    assert info.branch is not None
+    state, _, error = _classify_branch_upstream(info.repo, info.branch, remote, f"refs/heads/{info.branch}")
+    if state not in {"exact_unresolved", "exact_resolved"}:
+        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, error or "首次发布未能建立精确 upstream")
+
+
+def _recover_published_tracking(
     cli: ParsedCLI, summary: SummaryState, info: repo_state.RepoInfo,
     policy: policy_mod.DeliveryPolicy, baseline: dict[str, Any],
 ) -> None:
-    """Reconcile one already-published feature ref without fetching or pushing."""
+    """Reconcile the exact published tip without fetching or pushing."""
     repo, branch, expected = info.repo, info.branch, info.head_oid
     assert branch is not None and expected is not None
-    if cli.remote_branch != branch:
-        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "recovery requires the exact current feature branch")
-    if repo_state.is_protected_branch(branch, policy):
-        raise FinalizerError(ErrorCode.BRANCH_PROTECTED, f"post-verify recovery refuses protected branch: {branch}")
+    if cli.post_verify_only and cli.remote_branch != branch:
+        raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "recovery requires the exact current branch")
+    bootstrap = cli.require_sole_remote_ref or cli.action in {"resume-initial-publish", "resume-existing-history-publish"}
+    if not bootstrap and repo_state.is_protected_branch(branch, policy):
+        raise FinalizerError(ErrorCode.BRANCH_PROTECTED, f"post-verify recovery refuses protected feature branch: {branch}")
     remote = validate_remote_name(cli.remote or "")
     endpoint = repo_state.validate_remote_endpoints(repo, remote)
     branch_ref = f"refs/heads/{branch}"
@@ -1678,38 +1723,33 @@ def _recover_feature_tracking(
     prior = _show_ref_hash(repo, tracking, label="feature tracking")
     if prior not in (None, expected) and run_git(repo, "merge-base", "--is-ancestor", prior, expected).returncode:
         raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "tracking ref is not an ancestor of the expected feature tip")
-    policy_mod.enforce_declarative_policy(
-        policy, branch=branch, requested_paths=[], trailers=[], active_scanners=[],
-        mutating_commit=False, enforce_scanners=False,
-    )
-    summary.resume_publish_kind = "feature_post_verify_only"
-    summary.recovery_start = state
+    if cli.post_verify_only:
+        policy_mod.enforce_declarative_policy(
+            policy, branch=branch, requested_paths=[], trailers=[], active_scanners=[],
+            mutating_commit=False, enforce_scanners=False,
+        )
+        summary.resume_publish_kind = "bootstrap_post_verify_only" if bootstrap else "feature_post_verify_only"
+        summary.recovery_start = state
     summary.upstream = f"{remote}/{branch}"
     summary.push_target = f"{remote}:{branch_ref}"
     summary.final_phase = "remote_preflight"
-    refs, _ = _ls_remote_refs(repo, remote, branch_ref)
+    patterns = () if bootstrap else (branch_ref,)
+    refs, _ = _ls_remote_refs(repo, remote, *patterns)
     if refs != {branch_ref: expected}:
-        raise FinalizerError(ErrorCode.REMOTE_DIVERGED, "live feature ref does not equal expected HEAD", final_phase="remote_preflight")
-    summary.policy_verdict = _evaluate_delivery_opa(cli, branch=branch, target_branch=branch, remote=remote, head_oid=expected)
+        raise FinalizerError(ErrorCode.REMOTE_DIVERGED, "live remote does not match expected publication", final_phase="remote_preflight")
+    if cli.post_verify_only:
+        summary.policy_verdict = _evaluate_delivery_opa(cli, branch=branch, target_branch=branch, remote=remote, head_oid=expected)
     _assert_local_state_unchanged(repo, baseline, phase="remote_preflight")
     summary.final_phase = "post_verify"
     # A concurrent Git client can change this branch's config between the
     # read and branch -u. Hold Git's own config lock through check and commit.
-    with _feature_config_lock(info) if state == "none" else nullcontext(None) as staged_config:
+    needs_write = state == "none" or prior != expected
+    with _upstream_config_lock(info) if needs_write else nullcontext(None) as staged_config:
         current = check_binding()
         if current == "none":
             if staged_config is None:
                 raise FinalizerError(ErrorCode.UPSTREAM_CONFLICT, "branch binding was removed during recovery")
-            for key, value in (("remote", remote), ("merge", branch_ref)):
-                result = run_git(
-                    repo, "config", "--file", str(staged_config), "--no-includes", "--add",
-                    f"branch.{branch}.{key}", value,
-                )
-                if result.returncode:
-                    raise FinalizerError(
-                        ErrorCode.POST_VERIFY_FAILED, "could not stage the verified feature binding",
-                        status="failed", final_phase="post_verify",
-                    )
+            _stage_upstream(repo, staged_config, branch, remote, branch_ref)
 
         if prior != expected:
             written = run_git(repo, "update-ref", "--no-deref", tracking, expected, prior or "0" * len(expected))
@@ -1718,7 +1758,7 @@ def _recover_feature_tracking(
                     ErrorCode.POST_VERIFY_FAILED, "exact tracking ref compare-and-swap failed",
                     status="failed", final_phase="post_verify",
                 )
-    refs, _ = _ls_remote_refs(repo, remote, branch_ref)
+    refs, _ = _ls_remote_refs(repo, remote, *patterns)
     if refs != {branch_ref: expected}:
         raise FinalizerError(
             ErrorCode.POST_VERIFY_FAILED, "live feature ref changed during tracking recovery",
@@ -1764,7 +1804,7 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
     if cli.post_verify_only:
         summary.push_branch_refspec_only = None
         summary.push_follow_tags_requested = None
-        _recover_feature_tracking(cli, summary, info, policy, baseline)
+        _recover_published_tracking(cli, summary, info, policy, baseline)
     elif is_initial:
         remote = validate_remote_name(cli.remote or "")
         remote_url = repo_state.validate_remote_endpoints(repo, remote)
@@ -1881,7 +1921,7 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
             summary.remote_conclusion = "expected_branch_present"
             if up_state != "exact_resolved" or up_oid != expected_oid:
                 summary.recovery_start = "published_without_upstream"
-                need_push = True
+                _recover_published_tracking(cli, summary, info, policy, baseline)
             else:
                 summary.recovery_start = "already_published"
         else:
@@ -1891,9 +1931,10 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
         summary.completed_through = "remote_classification"
 
         if need_push:
+            _prepare_first_upstream(info, remote)
             summary.final_phase = "push"
             summary.push_executed = True
-            push_res = _run_remote_push(repo, "push", "--no-follow-tags", "--set-upstream", "--", remote, f"HEAD:{branch_ref}")
+            push_res = _run_remote_push(repo, "push", "--no-follow-tags", "--", remote, f"HEAD:{branch_ref}")
             if push_res.returncode != 0:
                 summary.push_result = "uncertain"
                 refs_chk, _ = _ls_remote_refs(repo, remote)
@@ -1914,28 +1955,9 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
                     )
                 if c_state == "C":
                     raise FinalizerError(ErrorCode.REMOTE_DIVERGED, f"resume push 后远端进入冲突或含糊状态: {c_err}", status="failed", final_phase="push", push_executed=True, push_result="uncertain")
-                # c_state == "B": remote has expected_oid; check upstream and run bounded up-to-date second push if missing!
-                u_s, u_o, _ = _classify_branch_upstream(repo, info.branch, remote, branch_ref)
-                if u_s != "exact_resolved" or u_o != expected_oid:
-                    _emit("\n== Resume up-to-date push ==", quiet=cli.summary)
-                    second_res = _run_remote_push(repo, "push", "--no-follow-tags", "--set-upstream", "--", remote, f"HEAD:{branch_ref}")
-                    if second_res.returncode != 0:
-                        refs_chk2, _ = _ls_remote_refs(repo, remote)
-                        c_state2, c_err2 = _classify_init_remote(refs_chk2)
-                        if c_state2 == "A":
-                            summary.resume_required = True
-                            summary.resume_oid = expected_oid
-                            summary.resume_remote = remote
-                            raise FinalizerError(ErrorCode.PUSH_FAILED, "up-to-date push 失败且远端仍为空", status="failed", final_phase="push", next_action="retry_same_resume", push_executed=True, push_result="uncertain", resume={"head_oid": expected_oid, "remote": remote})
-                        if c_state2 == "C":
-                            raise FinalizerError(ErrorCode.REMOTE_DIVERGED, f"up-to-date push 后远端冲突或含糊: {c_err2}", status="failed", final_phase="push", push_executed=True, push_result="uncertain")
-                        u_s2, u_o2, _ = _classify_branch_upstream(repo, info.branch, remote, branch_ref)
-                        if u_s2 != "exact_resolved" or u_o2 != expected_oid:
-                            summary.resume_required = True
-                            summary.resume_oid = expected_oid
-                            summary.resume_remote = remote
-                            raise FinalizerError(ErrorCode.PUSH_FAILED, "远端已正确但本地 upstream 尚未建立", status="failed", final_phase="push", next_action="retry_same_resume", push_executed=True, push_result="uncertain", resume={"head_oid": expected_oid, "remote": remote})
+                # The server accepted the push despite the transport error.
                 summary.push_result = "succeeded"
+                _recover_published_tracking(cli, summary, info, policy, baseline)
             else:
                 summary.push_result = "succeeded"
         summary.completed_through = "push"
@@ -2103,7 +2125,7 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
             "range safety checks: passed (all commits validated against clean-tree content & binary limits)",
             "snapshot verification: " + (summary.snapshot_verification or "not_requested"),
             "\n== Resume push ==",
-            f"$ git push --no-follow-tags --set-upstream -- {remote} HEAD:{branch_ref}",
+            *([f"$ git push --no-follow-tags -- {remote} HEAD:{branch_ref}"] if need_push else []),
             f"push executed: {summary.push_executed}",
             f"push result: {summary.push_result}",
             "push branch_refspec_only: true",
@@ -2116,7 +2138,7 @@ def _run_resume_publish_or_initial(cli: ParsedCLI, summary: SummaryState) -> tup
             f"$ git rev-parse --verify {branch_ref}",
             f"$ git rev-list --left-right --count HEAD...{summary.upstream or '@{upstream}'}",
             "0\t0",
-            "local branch, tags, and Git config: unchanged",
+            "local branch and tags: unchanged; upstream verified",
             "index unchanged: true",
             "worktree state: clean",
             "post-verify: passed",
