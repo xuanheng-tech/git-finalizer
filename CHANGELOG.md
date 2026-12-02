@@ -13,6 +13,10 @@ section is invented for it.
 
 ## Unreleased
 
+## 2.1.2 - 2026-12-03
+
+- The delivery Skill follows the session freshness policy for routine toolchain checks.
+
 ## 2.1.1 - 2026-12-03
 
 - Verified integration publications and already-published recoveries return the exact Controller

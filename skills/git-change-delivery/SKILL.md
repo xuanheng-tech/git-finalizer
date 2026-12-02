@@ -33,8 +33,7 @@ Git Finalizer、Worktree Controller 和 Snapshot Runner 一律各自作为单条
    [references/git-finalizer.md](references/git-finalizer.md)。Finalizer 返回的证据交给上层
    lifecycle 继续 handoff/integration/release。
 
-仓库任务开始、恢复或工具更新后运行 `tool-skill-sync doctor --repo <checkout> --summary`；
-指纹变化时重读规则。源码候选、已安装 runtime 与已合入 main 是不同状态。更新本 Skill 时同步
+按会话的工具链指纹策略检查新鲜度。源码候选、已安装 runtime 与已合入 main 是不同状态。更新本 Skill 时同步
 payload pins，经 owner 的安装流程交付并以实际 doctor 收口。
 
 ## 授权
