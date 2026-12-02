@@ -13,6 +13,11 @@ section is invented for it.
 
 ## Unreleased
 
+## 2.1.1 - 2026-12-03
+
+- Verified integration publications and already-published recoveries return the exact Controller
+  `lease-complete` command in `next_action_argv`. Plain-text output prints the same command.
+
 ## 2.1.0 - 2026-12-02
 
 - First publication writes both upstream keys under Git’s config lock before staging, commit or

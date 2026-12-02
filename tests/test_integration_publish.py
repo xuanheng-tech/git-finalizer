@@ -150,6 +150,14 @@ class IntegrationPublishTests(unittest.TestCase):
         )
         self.assertEqual(summary["controller_execution"]["contract"], "integration-publication-session/v1")
         self.assertTrue(summary["controller_execution"]["lifecycle_completion_required"])
+        self.assertEqual(summary["next_action"], "lease_complete")
+        self.assertEqual(summary["next_action_argv"], [
+            "worktree-controller", "lease-complete",
+            "--repo", str(self.fixture.candidate), "--path", str(self.fixture.candidate),
+            "--expected-record-version", str(self.fixture.identity["record_version"]),
+            "--lease-id", self.fixture.lease_id, "--published-commit", self.fixture.candidate_oid,
+            "--finalizer-record-id", summary["record_id"], "--run-id", self.fixture.run_id, "--json",
+        ])
         self.assertFalse((common / "worktree-controller").exists())
         self.assertEqual(self.fixture.canonical_state(), before)
 
@@ -168,6 +176,7 @@ class IntegrationPublishTests(unittest.TestCase):
         summary = json.loads(recovered.stdout)
         self.assertEqual(summary["push"]["result"], "already_published_recovered")
         self.assertFalse(summary["push"]["executed"])
+        self.assertEqual(summary["next_action"], "lease_complete")
         self.assertEqual(self.fixture.remote_reflog_count(), before + 1)
 
     def test_duplicate_consumers_share_the_public_session_gate(self) -> None:

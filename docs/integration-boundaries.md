@@ -87,7 +87,7 @@ Git Finalizer（GF）核心只依赖 Git 与 `PATH` 中的 Python 3.12+（零运
   判定对象：blocked 时是 8 键（`final_phase,finalizer_version,mode,next_action,progress,reason,status,summary_schema_version`）；
   success 时另有 repository/allocation、lease/run、target/expected main/candidate、`record_id`、
   `push`、`remote_verify` 和 `controller_execution`，后者标记公开 protocol 与尚需 lifecycle
-  completion。`mode` 为 `integration_candidate_publish`，退出码 `{0,1,2}`，其 `next_action` 使用 companion
+  completion。成功时按 `next_action_argv` 执行 `lease-complete`。`mode` 为 `integration_candidate_publish`，退出码 `{0,1,2}`，其 `next_action` 使用 companion
   自己的词表（例如 lease 缺失时的 `read_remote_fact_and_reenter_controller_publish_gate`），不属于上面
   列出的 bash `next_action` 枚举。Agent 不得假设 companion 输出与 `--summary` 同形。
   `progress` schema 1 保留精确执行阶段、已验证的 candidate/lease/run identity、push 尝试和退出码、

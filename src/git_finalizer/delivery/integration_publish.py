@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -470,7 +471,13 @@ def publish(arguments: argparse.Namespace, progress: PublicationProgress | None 
             "status": "success",
             "final_phase": "complete",
             "reason": None,
-            "next_action": "none",
+            "next_action": "lease_complete",
+            "next_action_argv": [
+                "worktree-controller", "lease-complete", "--repo", str(repo), "--path", str(repo),
+                "--expected-record-version", str(identity["record_version"]),
+                "--lease-id", lease_id, "--published-commit", candidate_oid,
+                "--finalizer-record-id", record_id, "--run-id", run_id, "--json",
+            ],
             "repository_id": prog.repository_id,
             "allocation_id": prog.allocation_id,
             "lease_id": lease_id,
@@ -526,6 +533,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(receipt, ensure_ascii=False, sort_keys=True))
         else:
             print(f"Git Finalizer integration publication complete: {receipt['candidate_oid']}")
+            print(shlex.join(receipt["next_action_argv"]))
         return 0
     except PublishError as exc:
         if arguments.summary:

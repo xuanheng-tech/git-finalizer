@@ -202,7 +202,9 @@ their **own** receipt rather than this envelope, so do not assume the same keys:
   timeout). Success instead includes exact repository, allocation, lease/run, target/expected
   main/candidate identities, `record_id`, `push`, `remote_verify`, `controller_execution` and
   `progress`. `controller_execution` identifies the public Controller session and
-  `lifecycle_completion_required=true`; pass `record_id` to Controller `lease-complete`.
+  `lifecycle_completion_required=true`. Success returns `next_action=lease_complete` and
+  `next_action_argv` with the exact Controller command. Run it once to close the lease.
+  Plain-text output prints the shell-quoted command on its own line.
   Exit codes `0`, `1`, and argparse `2`.
 
 Integration refusals retain the existing classification and add `progress` (schema version 1).
