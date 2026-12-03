@@ -42,47 +42,61 @@ terminal and an automation layer can rely on "it stopped, and here is why".
 - **Narrow, explicit reviews.** Exceptions to content checks name an exact path, blob and detector;
   see [docs/content-review.md](docs/content-review.md).
 
-## Requirements
+## Quick look
 
-- Git and POSIX userland utilities; zero GNU-only extension dependencies (portable across Linux and macOS). Verified baseline:
-  **Ubuntu 24.04 LTS** with system Git. Plan-bound retirement also requires a Controller that
-  advertises the public verification and execution protocols. Integration publication requires
-  `integration_publication_execution_version` 1 and the public locked stdio session.
-- Python **3.12–3.14** (`>=3.12,<3.15`), with the standard library only (zero runtime dependencies;
-  `pyproject.toml` exposes `git-finalize`, `tool-skill-sync`, and `tool-temp-dir` console scripts,
-  while repository-root thin wrappers remain executable directly offline). Verified baseline:
-  **Python 3.12**, including clean installation with no optional tools
-  or personal configuration.
-- Run as an ordinary user. Git Finalizer has no privilege escalation and no daemon, database or
-  plugin framework.
-- Nothing else. No remote hosting service, no Worktree Controller, no Snapshot Runner, no Context
-  Loader, no installed Skill and no agent runtime is required for the core lifecycle. See
-  [Standalone contract](#standalone-contract).
+From a Git repository with a new or edited README, check the file before committing it.
 
-Core Git commands have a 120-second deadline followed by a five-second forced-stop grace period.
-A timed-out push remains uncertain and retains its local commit for explicit recovery. Content
-scanning accepts at most 64 MiB per raw file or Git blob, including clean-filter output; larger
-inputs fail closed without excerpts. This bounds scanner input, not arbitrary hook/filter code
-or its temporary object output. Existing 5 MiB/25 MiB binary rules remain separate.
+```bash
+git-finalize --mode verify-only --summary --repo . -- README.md
+```
 
-The managed production installer coordinates activation and rollback with running Finalizer
-invocations through a shared execution lock. Active invocations finish before production files
-are replaced; new invocations wait up to 30 seconds. Source checkouts and manual tarball installs
-without that lock retain their ordinary installation behavior. The first upgrade from a version
-without the reader protocol cannot protect invocations already running that older version.
+Selected fields from the JSON result show whether validation finished and what the caller should do next.
+
+```json
+{
+  "mode": "verify-only",
+  "status": "success",
+  "final_phase": "complete",
+  "next_action": "none"
+}
+```
+
+Run the same check with `missing.md` in place of `README.md`. If that path never existed in Git
+and is absent from disk, the command exits with code 1 and identifies the scope error.
+
+```json
+{
+  "status": "blocked",
+  "final_phase": "preflight",
+  "error_code": "SCOPE_INVALID",
+  "next_action": "resolve_blocker_and_retry"
+}
+```
 
 ## Installation
 
-`git-finalizer` (v2.0.0+) is published on PyPI (<https://pypi.org/project/git-finalizer/>) for
-direct installation via `uv tool install git-finalizer` or `pip install git-finalizer`. Releases
-are also published as verifiable GitHub Release assets:
-each one carries `git-finalizer-<version>.tar.gz` plus a `SHA256SUMS.txt` that names it, from
-<https://github.com/xuanheng-tech/git-finalizer/releases>. GitHub carries every release from `v1.5.0`
-onward; earlier versions were published on the governed delivery remote described in
-[docs/release-governance.md](docs/release-governance.md), so they are not listed here. To install
-from a verified release tarball, fetch both, verify the artifact, then install it. Select an actual
-published release from that page and set `GF_RELEASE_VERSION` to its version number without the `v`
-prefix; it can differ from the source version above.
+Install the `git-finalize` command from [PyPI](https://pypi.org/project/git-finalizer/) with uv:
+
+```bash
+uv tool install git-finalizer
+```
+
+Or use pip in an active Python environment:
+
+```bash
+pip install git-finalizer
+```
+
+The CLI runs as an ordinary user with Git, POSIX utilities and Python **3.12–3.14**.
+It uses the Python standard library. The verified baseline is Ubuntu 24.04 LTS with Python 3.12.
+See [Standalone contract](#standalone-contract) for the core workflow and
+[Optional integrations](#optional-integrations) for governed repositories.
+
+### Verified release tarball
+
+Choose a published version from [GitHub Releases](https://github.com/xuanheng-tech/git-finalizer/releases)
+and enter its number without the `v` prefix. Download the archive and its checksum into an empty
+directory, then verify the checksum before extracting it.
 
 ```bash
 GF_RELEASE_VERSION='<published-version>'
@@ -91,36 +105,25 @@ curl -fsSLO "https://github.com/xuanheng-tech/git-finalizer/releases/download/v$
 sha256sum --check SHA256SUMS.txt
 ```
 
-From the verified tarball (keep `src/` beside the entrypoints or install as a Python tool via `uv tool install --offline "./git-finalizer-${GF_RELEASE_VERSION}"`):
+Install the verified wrapper and its adjacent `src/` package:
 
 ```bash
 tar -xzf "git-finalizer-${GF_RELEASE_VERSION}.tar.gz"
 install -d -m 0755 "$HOME/.local/share/git-finalizer" "$HOME/.local/bin"
 cp -R "git-finalizer-${GF_RELEASE_VERSION}/src" "$HOME/.local/share/git-finalizer/"
-cp "git-finalizer-${GF_RELEASE_VERSION}/git-finalize" \
-    "git-finalizer-${GF_RELEASE_VERSION}/tool-skill-sync" \
-    "git-finalizer-${GF_RELEASE_VERSION}/tool-temp-dir" \
-    "$HOME/.local/share/git-finalizer/"
+cp "git-finalizer-${GF_RELEASE_VERSION}/git-finalize" "$HOME/.local/share/git-finalizer/"
 ln -sf "$HOME/.local/share/git-finalizer/git-finalize" "$HOME/.local/bin/git-finalize"
 export PATH="$HOME/.local/bin:$PATH"
 git-finalize --version
 ```
 
-The bundle ships the pure-Python `git-finalizer` package (`pyproject.toml`, `src/git_finalizer/`),
-the root executable wrappers (`git-finalize`, `tool-skill-sync`, `tool-temp-dir`), and the shared Skill.
-During packaging, `docs/…` links in
-the shipped Markdown files become public source links pinned to the release tag. The documentation
-stays outside the tarball; checkout links remain relative.
+The tarball also includes Python package metadata and the `git-change-delivery` Skill.
+Its documentation links point to the matching source tag. From a source checkout, run
+`./git-finalize --version` to check the wrapper directly.
 
-From a checkout:
-
-```bash
-./git-finalize --version
-```
-
-The package also ships `tool-skill-sync` and `tool-temp-dir`, which manage the optional shared
-`git-change-delivery` Skill, multi-client links, and registered `/tmp` task directories on this machine.
-They are not required to use `git-finalize`; see [docs/tool-skill-sync.md](docs/tool-skill-sync.md).
+For `tool-skill-sync` and `tool-temp-dir`, install the separate
+[Agent Toolchain package](https://pypi.org/project/coding-agent-toolchain/).
+See [Skill setup](docs/tool-skill-sync.md) for integration details.
 
 ## Quick start
 
@@ -172,6 +175,23 @@ the actual entrypoint and scanner by path and SHA-256, plus the detector, file, 
 exact scanned byte/blob digest. Add `--diagnostics` to core `--summary` to include runtime identity
 without a content finding. It never includes the matched value or a source excerpt. The existing result triple and
 scanner guards are unchanged; see [the diagnostics contract](docs/agent-contract.md#metadata-only-diagnostics).
+
+## Operational limits
+
+Core Git commands have a 120-second deadline followed by a five-second forced-stop grace period.
+A timed-out push remains uncertain and retains its local commit for explicit recovery. Content
+scanning accepts at most 64 MiB per raw file or Git blob, including clean-filter output; larger
+inputs fail closed without excerpts. This bounds scanner input, not arbitrary hook/filter code
+or its temporary object output. Existing 5 MiB/25 MiB binary rules remain separate.
+
+The managed production installer coordinates activation and rollback with running Finalizer
+invocations through a shared execution lock. Active invocations finish before production files
+are replaced; new invocations wait up to 30 seconds. Source checkouts and manual tarball installs
+without that lock retain their ordinary installation behavior. The first upgrade from a version
+without the reader protocol cannot protect invocations already running that older version.
+
+Plan-bound retirement requires a Controller with the public verification and execution protocols.
+Integration publication requires `integration_publication_execution_version` 1 and the public locked stdio session.
 
 ## Modes
 
@@ -336,8 +356,8 @@ installation contract, and publishes the artifact with `SHA256SUMS.txt`.
 contract gate without extra tooling; `just lint` (shellcheck) is a separate CI step. Both hosts —
 Gitea Actions (`.gitea/workflows/`) and GitHub Actions (`.github/workflows/`) — run the same gates
 and the same build recipe through `scripts/release.py`. Each quality job also runs
-`tests/test_clean_install.py` with Python 3.11 and 3.12, a restricted `PATH` and an empty user
-configuration. It installs only the CLI and companions from a verified source-built bundle,
+`tests/test_clean_install.py` with Python 3.12 and 3.13, a restricted `PATH` and an empty user
+configuration. It installs the standalone CLI from a verified source-built bundle,
 checks commit/publish/resume, and distinguishes unavailable temporary storage from filter failure.
 
 Before a GitHub release, `scripts/release.py publication-status <tag> --remote github` observes
@@ -373,10 +393,11 @@ step-by-step first-public-release runbook are in
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
-
 ## Acknowledgements
 
-Built and hardened through real production delivery use, with adversarial review before every
-release decision. Git Finalizer belongs to a three-tool family — Snapshot Runner (read-only
-repository evidence) and Context Loader (deterministic repository context) — each with its own
-repository; Git Finalizer depends on neither to work.
+Git Finalizer grew out of production delivery work alongside
+[Snapshot Runner](https://github.com/xuanheng-tech/snapshot-runner) for read-only Git evidence,
+[Worktree Controller](https://github.com/xuanheng-tech/worktree-controller) for worktree ownership
+and integration, and [Agent Toolchain](https://github.com/xuanheng-tech/agent-toolchain) for shared
+utilities and orchestration. [Context Loader](https://github.com/xuanheng-tech/context-loader),
+the original repository-context reader, is in maintenance freeze.
