@@ -13,6 +13,11 @@ section is invented for it.
 
 ## Unreleased
 
+## 2.1.3 - 2026-12-03
+
+- Fail closed with `CLI_INVALID_ARGS` (exit 2) when `GF_REMOTE_GIT_TIMEOUT` is non-numeric, non-finite, or outside `(0, 300]` instead of silently falling back to the 120s default.
+- Remove defensive POSIX fallbacks (`getattr(os, "O_CLOEXEC", 0)` and `hasattr(os, "getuid")`) in `runtime.py` and `source_review.py`, narrow broad `except Exception` catches and remove redundant `getattr` fallbacks in `repo_bootstrap.py` and `retirement_plan.py`, and remove an unreachable verdict fallback branch in `content_scan.py`.
+
 ## 2.1.2 - 2026-12-03
 
 - The delivery Skill follows the session freshness policy for routine toolchain checks.
