@@ -393,6 +393,19 @@ class DeliveryInvariantTests(unittest.TestCase):
         self.assertFalse(summary["commit"]["created"])
         self.assertIn("credential", summary["reason"])
 
+    def test_invalid_remote_git_timeout_fails_closed(self) -> None:
+        for bad in ("not-a-number", "0", "-5", "301", "nan", "inf"):
+            env = dict(self.environment, GF_REMOTE_GIT_TIMEOUT=bad)
+            result = subprocess.run(
+                [str(ROOT / "git-finalize"), "--summary", "--repo", str(self.repo),
+                 "--message", "should fail", "--", "wanted.txt"],
+                env=env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 2, f"expected exit 2 for {bad!r}: {result.stdout}{result.stderr}")
+            data = json.loads(result.stdout)
+            self.assertEqual(data["error_code"], "CLI_INVALID_ARGS")
+            self.assertFalse(data["commit"]["created"])
+
 
 if __name__ == "__main__":
     unittest.main()

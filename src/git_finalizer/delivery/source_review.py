@@ -81,7 +81,7 @@ def read_external_regular_bounded(
     if resolved == common_resolved or resolved.is_relative_to(common_resolved):
         raise ReviewError("REVIEW_IN_GIT_DIR", f"{label} must reside outside .git")
 
-    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
         fd = os.open(raw_path, flags)
     except OSError as exc:
@@ -96,7 +96,7 @@ def read_external_regular_bounded(
     if not stat.S_ISREG(info.st_mode):
         os.close(fd)
         raise ReviewError("REVIEW_NOT_REGULAR", f"{label} must be a regular file")
-    if hasattr(os, "getuid") and info.st_uid != os.getuid():
+    if info.st_uid != os.getuid():
         os.close(fd)
         raise ReviewError("REVIEW_OWNER_MISMATCH", f"{label} must be owned by the caller")
     if info.st_mode & 0o002:

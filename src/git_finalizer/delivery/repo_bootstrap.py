@@ -20,7 +20,7 @@ from urllib.parse import quote, urlparse
 from urllib.request import ProxyHandler, Request, build_opener
 
 from git_finalizer import __version__
-from git_finalizer.errors import ErrorCode
+from git_finalizer.errors import ErrorCode, FinalizerError
 from git_finalizer.git_io import validate_remote_name
 
 SUMMARY_SCHEMA_VERSION = 1
@@ -162,10 +162,10 @@ def _target(arguments: argparse.Namespace) -> Target:
         raise BootstrapFailure("BLOCK_INVALID_CONFIG", "repository name is invalid")
     try:
         remote = validate_remote_name(arguments.remote)
-    except Exception as exc:
+    except FinalizerError as exc:
         raise BootstrapFailure("BLOCK_INVALID_CONFIG", "remote name is invalid") from exc
     normalized_url, _, _ = _validate_gitea_url(
-        arguments.gitea_url, allow_insecure_http=getattr(arguments, "allow_insecure_http", False)
+        arguments.gitea_url, allow_insecure_http=arguments.allow_insecure_http
     )
     return Target(
         repo=Path(arguments.repo).resolve(),
@@ -174,20 +174,20 @@ def _target(arguments: argparse.Namespace) -> Target:
         repo_name=arguments.repo_name,
         visibility=arguments.visibility,
         remote=remote,
-        ensure=bool(getattr(arguments, "repo_ensure", False)),
-        add_origin=bool(getattr(arguments, "add_origin", False)),
-        allow_insecure_http=bool(getattr(arguments, "allow_insecure_http", False)),
-        remote_scheme=str(getattr(arguments, "remote_scheme", "auto")),
+        ensure=bool(arguments.repo_ensure),
+        add_origin=bool(arguments.add_origin),
+        allow_insecure_http=bool(arguments.allow_insecure_http),
+        remote_scheme=str(arguments.remote_scheme),
         timeout=float(arguments.timeout),
-        summary=bool(getattr(arguments, "summary", False)),
-        profile=getattr(arguments, "gitea_profile", None),
-        description=str(getattr(arguments, "description", "") or ""),
-        repository_id=getattr(arguments, "repository_id", None),
-        allocation_id=getattr(arguments, "allocation_id", None),
-        task_key=getattr(arguments, "task_key", None),
-        authority_key=getattr(arguments, "authority_key", None),
-        worktree_path=getattr(arguments, "worktree_path", None),
-        role=getattr(arguments, "role", None),
+        summary=bool(arguments.summary),
+        profile=arguments.gitea_profile,
+        description=str(arguments.description or ""),
+        repository_id=arguments.repository_id,
+        allocation_id=arguments.allocation_id,
+        task_key=arguments.task_key,
+        authority_key=arguments.authority_key,
+        worktree_path=arguments.worktree_path,
+        role=arguments.role,
     )
 
 
@@ -237,7 +237,7 @@ def _api_request(
         raw = err.read()
         try:
             parsed = json.loads(raw.decode("utf-8")) if raw else {}
-        except Exception:
+        except (ValueError, UnicodeDecodeError):
             parsed = {}
         return err.code, parsed
     except (URLError, TimeoutError, ValueError, UnicodeDecodeError) as exc:
@@ -331,7 +331,7 @@ def _resolve_owner_kind(target: Target, credential: Credential) -> str:
 
 
 def execute(arguments: argparse.Namespace) -> tuple[int, dict[str, Any]]:
-    mode = "repo-ensure" if getattr(arguments, "repo_ensure", False) else "repo-plan"
+    mode = "repo-ensure" if arguments.repo_ensure else "repo-plan"
     bootstrap_executed = False
     owner_kind: str | None = None
     target: Target | None = None
@@ -502,18 +502,18 @@ def execute(arguments: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             "reason": exc.message,
             "error_code": exc.error_code,
             "repository": str(target.repo) if target else str(arguments.repo),
-            "repository_id": target.repository_id if target else getattr(arguments, "repository_id", None),
-            "allocation_id": target.allocation_id if target else getattr(arguments, "allocation_id", None),
-            "task_key": target.task_key if target else getattr(arguments, "task_key", None),
-            "authority_key": target.authority_key if target else getattr(arguments, "authority_key", None),
-            "worktree_path": target.worktree_path if target else getattr(arguments, "worktree_path", None),
-            "role": target.role if target else getattr(arguments, "role", None),
+            "repository_id": target.repository_id if target else arguments.repository_id,
+            "allocation_id": target.allocation_id if target else arguments.allocation_id,
+            "task_key": target.task_key if target else arguments.task_key,
+            "authority_key": target.authority_key if target else arguments.authority_key,
+            "worktree_path": target.worktree_path if target else arguments.worktree_path,
+            "role": target.role if target else arguments.role,
             "target": {
-                "profile": target.profile if target else getattr(arguments, "gitea_profile", None),
+                "profile": target.profile if target else arguments.gitea_profile,
                 "base_url": target.gitea_url if target else None,
-                "owner": target.owner if target else getattr(arguments, "owner", None),
-                "repository": target.repo_name if target else getattr(arguments, "repo_name", None),
-                "visibility": target.visibility if target else getattr(arguments, "visibility", None),
+                "owner": target.owner if target else arguments.owner,
+                "repository": target.repo_name if target else arguments.repo_name,
+                "visibility": target.visibility if target else arguments.visibility,
             },
             "bootstrap": {
                 "executed": exc.bootstrap_executed or bootstrap_executed,
@@ -522,7 +522,7 @@ def execute(arguments: argparse.Namespace) -> tuple[int, dict[str, Any]]:
                 "owner_kind": exc.owner_kind or owner_kind,
             },
             "remote": {
-                "name": getattr(arguments, "remote", "origin"),
+                "name": arguments.remote,
                 "state": "unknown",
                 "outcome": "unchanged",
                 "url": None,

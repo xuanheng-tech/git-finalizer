@@ -528,7 +528,7 @@ def execution_lock(entrypoint: Path) -> Iterator[None]:
             "拒绝符号链接形式的 Finalizer 执行锁",
             final_phase="cli",
         )
-    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
         descriptor = os.open(lock_path, flags)
     except OSError as exc:

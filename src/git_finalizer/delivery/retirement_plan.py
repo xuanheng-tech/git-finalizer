@@ -491,7 +491,7 @@ def preflight(arguments: argparse.Namespace) -> dict[str, Any]:
     if code == "RETIREMENT_BLOCKED" and blockers == ["ABSENT_UNATTESTED"]:
         return decision
     if (
-        getattr(arguments, "recover", False)
+        arguments.recover
         and "RETIREMENT_AUTHORIZATION_ACTIVE" in blockers
         and set(blockers) <= {"RETIREMENT_AUTHORIZATION_ACTIVE", "ABSENT_UNATTESTED"}
     ):

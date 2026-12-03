@@ -298,8 +298,6 @@ def scan_diagnostic(
         verdict = "ERROR"
     if verdict == "CLEAR":
         return None
-    if verdict not in VERDICT_DETECTOR:
-        verdict = "ERROR"
     return {
         "path": path,
         "stage": stage,

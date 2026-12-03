@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import math
 import os
 from pathlib import Path
 import re
@@ -24,14 +25,25 @@ BINARY_CHUNK_SIZE = 1024 * 1024
 def remote_git_timeout() -> float:
     """Resolve remote git timeout, allowing bounded positive GF_REMOTE_GIT_TIMEOUT override."""
     raw = os.environ.get("GF_REMOTE_GIT_TIMEOUT", "").strip()
-    if raw:
-        try:
-            val = float(raw)
-        except ValueError:
-            return DEFAULT_REMOTE_GIT_TIMEOUT
-        if 0.0 < val <= 300.0:
-            return val
-    return DEFAULT_REMOTE_GIT_TIMEOUT
+    if not raw:
+        return DEFAULT_REMOTE_GIT_TIMEOUT
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise FinalizerError(
+            ErrorCode.CLI_INVALID_ARGS,
+            f"GF_REMOTE_GIT_TIMEOUT 必须为数值 (0 < timeout <= 300): {raw!r}",
+            final_phase="cli",
+            exit_code=2,
+        ) from exc
+    if not math.isfinite(val) or not (0.0 < val <= 300.0):
+        raise FinalizerError(
+            ErrorCode.CLI_INVALID_ARGS,
+            f"GF_REMOTE_GIT_TIMEOUT 超出允许范围 (0 < timeout <= 300): {raw!r}",
+            final_phase="cli",
+            exit_code=2,
+        )
+    return val
 
 
 def find_git(path_env: str | None = None) -> str:
