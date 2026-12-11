@@ -66,3 +66,15 @@ against HEAD and every unpublished revision must contain that same reviewed blob
 branch/history publication and resume modes also accept explicit `--allow-large-binary <path>`:
 only the exact regular HEAD blob above 5 MiB and at most 25 MiB is approved. Other historical
 blobs, unused exceptions and content signatures still block. These interfaces reuse commits.
+
+## Reviewing source names for a first local commit
+
+For `--initial-commit-only`, the review identifies the attached branch by name before
+a root commit exists. Use `"repository": {"common_dir": "/abs/repo/.git", "initial_branch": "main"}`
+and omit `root_commit`. Set `allocation.worktree_path` to the actual worktree. For a
+Controller allocation, supply all four linkage arguments and their matching review fields.
+A standalone initial local commit uses only `{"worktree_path": "/abs/repo"}` for the allocation.
+
+Hash the entire candidate path list for `scope_sha256` and include the usual per-source
+digests, external evidence and expiry. The same review covers the worktree, filtered
+candidate, index and verified root commit. Subsequent reviews bind the resulting root OID.

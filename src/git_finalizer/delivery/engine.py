@@ -1125,6 +1125,7 @@ def _run_commit_delivery(
             allowed_extensions=policy.allow_reviewed_extensions,
             commit_ref=commit_hash,
             baseline_ref=local_head_before_commit,
+            initial_local_branch=info.branch if cli.action == "initial-commit-only" else None,
         )
         for rec in summary.reviewed_sensitive_sources:
             rec["content_scan"] = "passed"

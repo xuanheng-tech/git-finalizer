@@ -13,6 +13,10 @@ section is invented for it.
 
 ## Unreleased
 
+## 2.1.4 - 2026-12-11
+
+- Allow exact sensitive-source reviews on the first local commit. The review binds the attached branch and full candidate scope throughout staging and root commit verification. Standalone repositories can identify their worktree without a Controller allocation.
+
 ## 2.1.3 - 2026-12-03
 
 - Fail closed with `CLI_INVALID_ARGS` (exit 2) when `GF_REMOTE_GIT_TIMEOUT` is non-numeric, non-finite, or outside `(0, 300]` instead of silently falling back to the 120s default.

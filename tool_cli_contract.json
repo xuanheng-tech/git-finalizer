@@ -159,6 +159,11 @@
         "--message",
         "--allow-test-fixture",
         "--allow-large-binary",
+        "--reviewed-sensitive-source",
+        "--repository-id",
+        "--allocation-id",
+        "--task-key",
+        "--authority-key",
         "--dry-run",
         "--summary",
         "--diagnostics",
@@ -176,7 +181,8 @@
       "preconditions": [
         "attached_unborn_branch",
         "explicit_file_scope",
-        "empty_index"
+        "empty_index",
+        "initial_branch_and_actual_worktree_bound_with_reviewed_sensitive_source"
       ],
       "result_statuses": [
         "success",
@@ -627,5 +633,5 @@
   ],
   "schema_version": 1,
   "tool_name": "git-finalizer",
-  "tool_version": "2.1.3"
+  "tool_version": "2.1.4"
 }

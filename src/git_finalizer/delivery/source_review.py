@@ -183,6 +183,7 @@ def validate_review_document(
     authority_key: str | None,
     worktree_path: str | None,
     requested_paths: list[str],
+    initial_local_branch: str | None = None,
     stage: str = "worktree",
     stage_env: dict[str, str] | None = None,
     allowed_extensions: tuple[str, ...] = (".py", ".css", ".json"),
@@ -191,7 +192,9 @@ def validate_review_document(
     baseline_ref: str | None = "HEAD",
 ) -> list[dict[str, Any]]:
     """Validate an external reviewed-sensitive-source JSON against linkage, scope, expiry, and source bytes."""
-    if not all([repository_id, allocation_id, task_key, authority_key]):
+    linkage = (repository_id, allocation_id, task_key, authority_key)
+    standalone_initial = initial_local_branch is not None and all(value is None for value in linkage)
+    if not standalone_initial and not all(linkage):
         raise FinalizerError(
             ErrorCode.SOURCE_REVIEW_BLOCKED,
             "source review 要求完整 Controller linkage（--repository-id/--allocation-id/--task-key/--authority-key）",
@@ -216,12 +219,17 @@ def validate_review_document(
     expected_common = str(common_dir.resolve())
     if repo_meta.get("common_dir") != expected_common:
         raise ReviewError("REVIEW_COMMON_DIR_MISMATCH", "repository common_dir mismatch")
-    head_oid = _head_oid(repo, env=stage_env)
-    expected_root = _commit_root(repo, head_oid, env=stage_env)
-    if repo_meta.get("root_commit") != expected_root:
-        raise ReviewError("REVIEW_ROOT_COMMIT_MISMATCH", "repository root_commit mismatch")
-
-    expected_wt = str(Path(worktree_path or repo).resolve())
+    if initial_local_branch is not None:
+        if repo_meta.get("initial_branch") != initial_local_branch or "root_commit" in repo_meta:
+            raise ReviewError("REVIEW_INITIAL_BRANCH_MISMATCH", "expected an initial review for the attached branch")
+        expected_wt = str(repo.resolve())
+        if worktree_path is not None and str(Path(worktree_path).resolve()) != expected_wt:
+            raise ReviewError("REVIEW_ALLOCATION_MISMATCH", "initial review must identify the actual worktree")
+    else:
+        expected_root = _commit_root(repo, _head_oid(repo, env=stage_env), env=stage_env)
+        if repo_meta.get("root_commit") != expected_root:
+            raise ReviewError("REVIEW_ROOT_COMMIT_MISMATCH", "repository root_commit mismatch")
+        expected_wt = str(Path(worktree_path or repo).resolve())
     if (
         alloc_meta.get("repository_id") != repository_id
         or alloc_meta.get("allocation_id") != allocation_id

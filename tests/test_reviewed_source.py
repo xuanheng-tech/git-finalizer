@@ -107,7 +107,7 @@ class ReviewedSourceTests(unittest.TestCase):
 
     def state(self) -> tuple[str, str, str]:
         return (
-            self.git("rev-parse", "HEAD"),
+            self.git("rev-parse", "--revs-only", "HEAD"),
             self.git("ls-files", "--stage"),
             self.git("status", "--porcelain=v1", "--untracked-files=all"),
         )
@@ -117,6 +117,7 @@ class ReviewedSourceTests(unittest.TestCase):
         mode: str | None = "verify-only",
         *,
         approved: bool = True,
+        linked: bool = True,
         paths: tuple[str, ...] | None = None,
         extra: tuple[str, ...] = (),
     ) -> tuple[int, dict]:
@@ -126,15 +127,14 @@ class ReviewedSourceTests(unittest.TestCase):
             "--summary",
             "--repo",
             str(self.repo),
-            "--repository-id",
-            "synthetic-repository",
-            "--allocation-id",
-            "synthetic-allocation",
-            "--task-key",
-            "source-review",
-            "--authority-key",
-            "source-review",
         ]
+        if linked:
+            command += [
+                "--repository-id", "synthetic-repository",
+                "--allocation-id", "synthetic-allocation",
+                "--task-key", "source-review",
+                "--authority-key", "source-review",
+            ]
         existing_branch = mode == "publish-existing-branch"
         recovering = mode == "resume-publish"
         if existing_branch:
@@ -148,6 +148,8 @@ class ReviewedSourceTests(unittest.TestCase):
             ]
         elif recovering:
             command += ["--resume-publish", before[0]]
+        elif mode == "initial-commit-only":
+            command += ["--initial-commit-only"]
         elif mode is not None:
             command += ["--mode", mode]
         if mode != "verify-only" and not existing_branch and not recovering:
@@ -217,6 +219,52 @@ class ReviewedSourceTests(unittest.TestCase):
             self.assertEqual(receipt["allocation"], self.review["allocation"])
             self.assertEqual(receipt["content_scan"], "passed")
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def prepare_initial_review(self) -> tuple[str, ...]:
+        self.repo = self.base / "unborn"
+        self.repo.mkdir()
+        self.git("init", "-q", "--initial-branch=main")
+        self.git("config", "user.name", "Synthetic Source Reviewer")
+        self.git("config", "user.email", "review@example.invalid")
+        (self.repo / self.path).write_bytes(self.source.read_bytes())
+        (self.repo / "report.md").write_bytes(b"First line  \nNext line\n")
+        (self.repo / ".gitattributes").write_text("report.md whitespace=-blank-at-eol\n")
+        paths = tuple(sorted((self.path, ".gitattributes", "report.md")))
+        self.review["repository"] = {"common_dir": str(self.repo / ".git"), "initial_branch": "main"}
+        self.review["allocation"]["worktree_path"] = str(self.repo)
+        self.review["scope_sha256"] = sha(("\n".join(paths) + "\n").encode())
+        self.write_review()
+        return paths
+
+    def test_initial_commit_checks_review_and_keeps_markdown_break(self) -> None:
+        paths = self.prepare_initial_review()
+        status, data = self.run_finalizer("initial-commit-only", paths=paths)
+        self.assertEqual(status, 0, data)
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "1")
+        self.assertEqual(self.git("ls-tree", "-r", "--name-only", "HEAD").splitlines(), list(paths))
+        self.assertEqual(self.git("show", "HEAD:report.md"), "First line  \nNext line")
+        self.assertEqual(data["reviewed_sensitive_sources"][0]["content_scan"], "passed")
+
+    def test_standalone_initial_review_is_bound_to_branch_and_scope(self) -> None:
+        paths = self.prepare_initial_review()
+        self.review["allocation"] = {"worktree_path": str(self.repo)}
+        self.review["repository"]["initial_branch"] = "other"
+        self.write_review()
+        before = self.state()
+        status, data = self.run_finalizer("initial-commit-only", paths=paths, linked=False)
+        self.assertNotEqual(status, 0)
+        self.assertIn("REVIEW_INITIAL_BRANCH_MISMATCH", data["reason"])
+        self.assertEqual(self.state(), before)
+        self.review["repository"]["initial_branch"] = "main"
+        self.write_review()
+        status, data = self.run_finalizer("initial-commit-only", paths=(self.path,), linked=False)
+        self.assertNotEqual(status, 0)
+        self.assertEqual(self.state(), before)
+        status, data = self.run_finalizer("initial-commit-only", paths=paths, linked=False)
+        self.assertEqual(status, 0, data)
+        self.assertEqual(self.git("rev-list", "--parents", "-1", "HEAD"), self.git("rev-parse", "HEAD"))
+        (self.repo / self.path).write_text("# subsequent change\n")
+        self.assertNotEqual(self.run_finalizer("commit-only", linked=False)[0], 0)
 
     def test_missing_review_blocks(self) -> None:
         self.assert_blocked(approved=False)

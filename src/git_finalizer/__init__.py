@@ -3,6 +3,6 @@
 from __future__ import annotations
 
 TOOL_NAME = "git-finalizer"
-__version__ = "2.1.3"
+__version__ = "2.1.4"
 
 __all__ = ["TOOL_NAME", "__version__"]

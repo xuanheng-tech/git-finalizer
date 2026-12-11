@@ -596,6 +596,7 @@ def validate_staged_candidate(
     if cli.reviewed_sensitive_source:
         worktree_review_receipts = source_review.validate_review_document(
             review_file=cli.reviewed_sensitive_source,
+            initial_local_branch=info.branch if cli.action == "initial-commit-only" else None,
             repo=repo,
             common_dir=info.common_dir,
             repository_id=cli.repository_id,
@@ -715,6 +716,7 @@ def validate_staged_candidate(
     if cli.reviewed_sensitive_source:
         outcome.reviewed_sensitive_sources = source_review.validate_review_document(
             review_file=cli.reviewed_sensitive_source,
+            initial_local_branch=info.branch if cli.action == "initial-commit-only" else None,
             repo=repo,
             common_dir=info.common_dir,
             repository_id=cli.repository_id,
@@ -971,6 +973,7 @@ def validate_staged_candidate(
         if cli.reviewed_sensitive_source:
             outcome.reviewed_sensitive_sources = source_review.validate_review_document(
                 review_file=cli.reviewed_sensitive_source,
+                initial_local_branch=info.branch if cli.action == "initial-commit-only" else None,
                 repo=repo,
                 common_dir=info.common_dir,
                 repository_id=cli.repository_id,
