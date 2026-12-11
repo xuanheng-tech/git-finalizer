@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "git-finalizer"
-version = "2.1.4"
+version = "2.1.5"
 description = "Fail-closed Git delivery gatekeeper and toolchain compatibility manager for autonomous coding agents"
 readme = "README.md"
 license = "Apache-2.0"

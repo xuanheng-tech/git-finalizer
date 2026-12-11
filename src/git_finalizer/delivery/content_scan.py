@@ -59,15 +59,18 @@ _KEY_ALT = (
     rb"refresh[_-]?token|signing[_-]?key|db[_-]?password"
 )
 
+# Only this complete metadata name describes how a credential was obtained.
+_ASSIGNMENT_KEY = rb"(?!credential_source(?![A-Za-z0-9_]))(?:[A-Za-z0-9_]*_)?(?:" + _KEY_ALT + rb")(?:_[A-Za-z0-9]+)*"
+
 QUOTED_ASSIGNMENT = re.compile(
-    rb"(?<![A-Za-z0-9_])['\"]?(?:[A-Za-z0-9_]*_)?(?:" + _KEY_ALT + rb")(?:_[A-Za-z0-9]+)*['\"]?"
+    rb"(?<![A-Za-z0-9_])['\"]?" + _ASSIGNMENT_KEY + rb"['\"]?"
     rb"[\x09-\x0d ]*[:=][\x09-\x0d ]*(?:[bfrBuFrR]{1,2})?(?P<q>['\"`])(?P<val>(?:\\.|(?!(?P=q))[^\r\n]){12,})(?P=q)",
     re.I,
 )
 
 UNQUOTED_ASSIGNMENT = re.compile(
-    rb"(?<![A-Za-z0-9_])(?:[A-Za-z0-9_]*_)?(?:" + _KEY_ALT + rb")(?:_[A-Za-z0-9]+)*"
-    rb"[ \t]*(?:=(?![=>])|:[ \t]+)(?P<val>[^\s'\"`#;,{}()\[\]]{12,})",
+    rb"(?<![A-Za-z0-9_])" + _ASSIGNMENT_KEY
+    + rb"[ \t]*(?:=(?![=>])|:[ \t]+)(?P<val>[^\s'\"`#;,{}()\[\]]{12,})",
     re.I,
 )
 

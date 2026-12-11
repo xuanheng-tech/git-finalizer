@@ -132,6 +132,17 @@ class AssignmentContentTests(unittest.TestCase):
         self.source = self.repo / self.path
         self.source.parent.mkdir(parents=True)
 
+    def test_credential_source_metadata_is_not_an_assignment_secret(self) -> None:
+        field = "credential_source"
+        label = "local_loopback_no_key"
+        for raw in (f'{field} = "{label}"', f"{field}={label}", json.dumps({field: label})):
+            with self.subTest(raw=raw):
+                self.assertEqual(SCANNER.scan(raw.encode()), "CLEAR")
+        for key in ("credential", "credential_source_token", "api_key_source"):
+            self.assertEqual(SCANNER.scan(json.dumps({key: OPAQUE_VALUE}).encode()), "ASSIGNMENT")
+        for key in (field, "api_key_source"):
+            self.assertEqual(SCANNER.scan(json.dumps({key: "ghp_" + OPAQUE_VALUE}).encode()), "KNOWN")
+
     def test_application_directory_reference_passes_default_preflight(self) -> None:
         self.application_test_path()
         for raw in (

@@ -13,6 +13,10 @@ section is invented for it.
 
 ## Unreleased
 
+## 2.1.5 - 2026-12-11
+
+- Recognize the exact credential source metadata field in assignment scanning. Known token signatures and key headers still apply to every field.
+
 ## 2.1.4 - 2026-12-11
 
 - Allow exact sensitive-source reviews on the first local commit. The review binds the attached branch and full candidate scope throughout staging and root commit verification. Standalone repositories can identify their worktree without a Controller allocation.
