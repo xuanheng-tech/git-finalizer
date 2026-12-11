@@ -364,6 +364,7 @@ record.
 | `v2.0.1` | GitHub | `97379797893193107b57807edddafdc03be59b59` | `1c9a525e1905e48855be51e05c10e49c9fcf2d5a` | `a1f973e2f80a14b6f9a18fd51ed149e5af6378785bb83714552cec3f417c451c` | 212340 |
 | `v2.1.2` | GitHub | `d73f947a6fc299fc41b9cf5aa72b16e9b4251ef0` | `22ad869f14227eb90ff47890fade9a29ea930217` | `522ddf6b56f89c269c00ab041611a157736ffb9abd2f3b52e3623210a45ff87d` | 180690 |
 | `v2.1.4` | GitHub | `048a0ae5dbe0657a386be485d98b5dcd7a8c2637` | `831dee27afa004dbd75ff3f8fd8c54101343e1d2` | `b06d0ba6ac417681da181ff61b0c27a2655c7b8630becb5af68efc9a18631396` | 180940 |
+| `v2.1.5` | GitHub | `c10778131ce991f07a0ce9ac855eff6bfb8727a5` | `2c473e16a41fba4178cae5692587f8ecc449a02b` | `e7945d6ecf3e668c052b2e9b6a73a61ca706ee12057565fd8179b4b396494bba` | 181042 |
 
 `v1.8.10` is a deliberate mirror. GitHub run `36883946683` published release `401104963`;
 Gitea run `851` independently built and verified the same candidate and digest. Its publication
